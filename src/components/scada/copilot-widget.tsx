@@ -30,40 +30,149 @@ const QUICK_PROMPTS = [
   "Soạn Biên bản báo cáo sự cố kỹ thuật",
 ];
 
-export function CopilotWidget() {
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  // Split on **bold** or `inline code` tokens cleanly without exposing raw **
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((token, idx) => {
+    if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
+      return (
+        <strong key={idx} className="font-bold text-white">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="px-1 py-0.5 rounded bg-slate-800 text-cyan-300 font-mono text-[11px]"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{token}</React.Fragment>;
+  });
+}
+
+function FormattedMessage({ content }: { content: string }) {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+
+  return (
+    <div className="space-y-1.5">
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim();
+        if (!line) {
+          return <div key={idx} className="h-1" />;
+        }
+
+        const headingMatch = line.match(/^#{1,3}\s+(.+)$/);
+        if (headingMatch) {
+          return (
+            <p
+              key={idx}
+              className="font-extrabold text-[13px] text-cyan-300 pt-1 first:pt-0"
+            >
+              {renderInlineMarkdown(headingMatch[1]!)}
+            </p>
+          );
+        }
+
+        const bulletMatch = line.match(/^(?:[-*•])\s+(.+)$/);
+        if (bulletMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1">
+              <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-cyan-400 shrink-0" />
+              <span className="flex-1 text-slate-200">
+                {renderInlineMarkdown(bulletMatch[1]!)}
+              </span>
+            </div>
+          );
+        }
+
+        const numberedMatch = line.match(/^(\d+\.)\s+(.+)$/);
+        if (numberedMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1">
+              <span className="font-mono font-bold text-cyan-400 shrink-0">
+                {numberedMatch[1]}
+              </span>
+              <span className="flex-1 text-slate-200">
+                {renderInlineMarkdown(numberedMatch[2]!)}
+              </span>
+            </div>
+          );
+        }
+
+        return (
+          <p key={idx} className="text-slate-100">
+            {renderInlineMarkdown(line)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+export function CopilotWidget({
+  open: controlledOpen,
+  onOpenChange,
+}: {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+} = {}) {
   const { toast } = useToast();
-  const [open, setOpen] = React.useState(false);
+  const [internalOpen, setInternalOpen] = React.useState(false);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+
+  const setOpen = React.useCallback(
+    (next: boolean) => {
+      if (onOpenChange) {
+        onOpenChange(next);
+      } else {
+        setInternalOpen(next);
+      }
+    },
+    [onOpenChange]
+  );
+
   const [showKeyBox, setShowKeyBox] = React.useState(false);
   const [apiKey, setApiKey] = React.useState("");
   const [input, setInput] = React.useState("");
   const [loading, setLoading] = React.useState(false);
-  const [interactionId, setInteractionId] = React.useState<string | undefined>(undefined);
+  const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const [messages, setMessages] = React.useState<ChatMessage[]>([
     {
       id: "welcome",
       role: "assistant",
-      engine: "LOCAL_CONTEXT_AI",
+      engine: "ARIA_LIVE_LLM",
       content:
-        "Xin chào Kỹ sư! Tôi là **NEXUS AI Copilot**. Tôi đang kết nối trực tiếp với luồng Telemetry 1s của Nhà máy VSIP-02 (và sẵn sàng dùng **Gemini 4 Hydrogen** khi có API Key). Bạn cần phân tích thông số hay soạn biên bản gì?",
+        "Xin chào Kỹ sư trực ca! Tôi là ARIA — Trợ lý Kỹ thuật & Chẩn đoán vận hành hệ thống VSIP-02. Dữ liệu cảm biến toàn nhà máy đang được đồng bộ thời gian thực, bạn cần kiểm tra thiết bị, phân tích cảnh báo hay trích xuất biên bản kỹ thuật?",
     },
   ]);
 
   React.useEffect(() => {
     try {
-      const saved = window.localStorage.getItem("nexus_gemini_api_key");
+      const saved = window.localStorage.getItem("nexus_aria_api_key");
       if (saved) setApiKey(saved);
     } catch {
       // ignore storage restriction
     }
   }, []);
 
+  React.useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages, loading, open]);
+
   function saveApiKey(val: string) {
     setApiKey(val);
     try {
       if (val.trim()) {
-        window.localStorage.setItem("nexus_gemini_api_key", val.trim());
+        window.localStorage.setItem("nexus_aria_api_key", val.trim());
       } else {
-        window.localStorage.removeItem("nexus_gemini_api_key");
+        window.localStorage.removeItem("nexus_aria_api_key");
       }
     } catch {
       // ignore
@@ -73,6 +182,11 @@ export function CopilotWidget() {
   async function sendMessage(text: string) {
     const clean = text.trim();
     if (!clean || loading) return;
+
+    const history = messages
+      .filter((m) => m.id !== "welcome")
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.content }));
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
@@ -90,21 +204,17 @@ export function CopilotWidget() {
         body: JSON.stringify({
           message: clean,
           apiKey: apiKey.trim() || undefined,
-          previousInteractionId: interactionId,
+          history,
         }),
       });
       const json = (await res.json()) as {
         answer?: string;
         engine?: string;
-        interactionId?: string;
         error?: string;
       };
       if (!res.ok || !json.answer) {
-        toast(json.error || "Không thể kết nối NEXUS AI Copilot.", "warning");
+        toast(json.error || "Không thể kết nối Trợ lý Kỹ thuật ARIA.", "warning");
         return;
-      }
-      if (json.interactionId) {
-        setInteractionId(json.interactionId);
       }
       setMessages((prev) => [
         ...prev,
@@ -131,7 +241,7 @@ export function CopilotWidget() {
         >
           <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
           <Bot className="h-4 w-4 text-cyan-400" />
-          <span>NEXUS AI Copilot</span>
+          <span>Trợ lý Kỹ thuật ARIA</span>
         </button>
       )}
 
@@ -140,25 +250,29 @@ export function CopilotWidget() {
         <div className="fixed bottom-4 right-4 z-[85] w-[calc(100vw-2rem)] sm:w-[440px] h-[590px] max-h-[85vh] rounded-2xl border border-cyan-500/40 bg-slate-950/95 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden">
           <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-900/80">
             <div className="flex items-center gap-2.5">
-              <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-cyan-500 to-indigo-600 flex items-center justify-center text-white">
+              <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-cyan-500 to-indigo-600 flex items-center justify-center text-white shrink-0">
                 <Sparkles className="h-4 w-4" />
               </div>
               <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-extrabold text-sm text-white">NEXUS AI Copilot</span>
-                  <Badge variant="default" className="text-[9px] px-1.5 py-0">
-                    {apiKey.trim() ? "Gemini 4" : "Context AI"}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="font-extrabold text-sm text-white">
+                    ARIA — Trợ lý Kỹ thuật Nhà máy
+                  </span>
+                  <Badge variant="success" className="text-[9px] px-1.5 py-0">
+                    Trực tuyến
                   </Badge>
                 </div>
-                <p className="text-[11px] text-slate-400">Trợ lý Điều hành LLM &amp; Chẩn đoán IIoT</p>
+                <p className="text-[11px] text-slate-400">
+                  Chẩn đoán Vận hành &amp; Phân tích Cảm biến Thời gian thực
+                </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowKeyBox((p) => !p)}
-                title="Cấu hình Gemini API Key"
+                title="Cấu hình API Key tùy chỉnh"
                 className={`p-2 rounded-lg text-xs cursor-pointer transition ${
                   apiKey.trim()
                     ? "text-emerald-400 bg-emerald-500/10"
@@ -180,7 +294,9 @@ export function CopilotWidget() {
           {showKeyBox && (
             <div className="p-3 border-b border-slate-800 bg-slate-900/60 space-y-1.5 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-300">Google Gemini API Key (Tùy chọn):</span>
+                <span className="font-bold text-slate-300">
+                  Cấu hình API Key tùy chỉnh (Tùy chọn):
+                </span>
                 {apiKey.trim() && (
                   <span className="text-emerald-400 inline-flex items-center gap-1 text-[11px]">
                     <CheckCircle2 className="h-3 w-3" /> Đã lưu trên trình duyệt
@@ -191,14 +307,14 @@ export function CopilotWidget() {
                 type="password"
                 value={apiKey}
                 onChange={(e) => saveApiKey(e.target.value)}
-                placeholder="Dán GEMINI_API_KEY (để trống sẽ dùng Local Context AI)"
+                placeholder="Để trống để sử dụng kết nối máy chủ nhà máy"
                 className="h-8 text-xs font-mono"
               />
             </div>
           )}
 
           {/* Messages */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+          <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -207,26 +323,30 @@ export function CopilotWidget() {
                 }`}
               >
                 <div
-                  className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 leading-relaxed whitespace-pre-wrap ${
+                  className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
                     m.role === "user"
-                      ? "bg-cyan-500 text-slate-950 font-semibold"
+                      ? "bg-cyan-500 text-slate-950 font-semibold whitespace-pre-wrap"
                       : "bg-slate-900 border border-slate-800 text-slate-100"
                   }`}
                 >
-                  {m.content}
+                  {m.role === "assistant" ? (
+                    <FormattedMessage content={m.content} />
+                  ) : (
+                    m.content
+                  )}
                 </div>
                 {m.role === "assistant" && (
                   <div className="flex items-center gap-2 mt-1 px-1 text-[10px] text-slate-500">
-                    <span>{m.engine === "GEMINI_4_HYDROGEN" ? "Gemini 4 Hydrogen" : "Local Telemetry AI"}</span>
+                    <span>ARIA • Đồng bộ cảm biến trực tiếp</span>
                     <button
                       type="button"
                       onClick={() => {
                         void navigator.clipboard.writeText(m.content);
-                        toast("Đã sao chép phản hồi AI!", "success");
+                        toast("Đã sao chép phản hồi từ ARIA!", "success");
                       }}
                       className="inline-flex items-center gap-1 hover:text-cyan-400 cursor-pointer"
                     >
-                      <Copy className="h-2.5 w-2.5" /> Copy
+                      <Copy className="h-2.5 w-2.5" /> Sao chép
                     </button>
                   </div>
                 )}
@@ -235,7 +355,7 @@ export function CopilotWidget() {
             {loading && (
               <div className="flex items-center gap-2 text-xs text-cyan-400">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Đang đọc Telemetry &amp; phân tích...
+                ARIA đang đọc thông số cảm biến &amp; phân tích...
               </div>
             )}
           </div>
@@ -266,7 +386,7 @@ export function CopilotWidget() {
             <Input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Hỏi AI về nhiệt độ, điện năng, sự cố..."
+              placeholder="Hỏi ARIA về nhiệt độ, điện năng, sự cố..."
               className="h-9 text-xs"
             />
             <Button type="submit" size="sm" disabled={loading || !input.trim()}>

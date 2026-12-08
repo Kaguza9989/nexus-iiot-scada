@@ -105,7 +105,7 @@ export function AiAdvisorDrawer({
               <BrainCircuit className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="font-extrabold text-base">AI Chẩn đoán Nguyên nhân Gốc rễ</h3>
+              <h3 className="font-extrabold text-base">ARIA — Chẩn đoán Nguyên nhân Gốc rễ</h3>
               <p className="text-xs text-muted-foreground">
                 Phân tích tương quan đa cảm biến thời gian thực (VSIP-02)
               </p>

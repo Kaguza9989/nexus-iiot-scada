@@ -75,12 +75,12 @@ const NAV_ITEMS = [
   },
   {
     href: "/vision",
-    label: "Thị giác Máy tính (AI Vision)",
+    label: "Giám sát Thị giác AI",
     icon: ScanEye,
   },
   {
     href: "/blockchain",
-    label: "Chuỗi khối & QR Traceability",
+    label: "Chuỗi khối & Truy xuất QR",
     icon: Blocks,
   },
   {
@@ -90,7 +90,7 @@ const NAV_ITEMS = [
   },
   {
     href: "/hardware",
-    label: "ISA-95 UNS & Edge Gateway",
+    label: "Không gian Dữ liệu & Cổng Edge",
     icon: Cpu,
   },
 ];
@@ -109,8 +109,9 @@ export function ScadaShell({
   const [soundOn, setSoundOn] = React.useState(true);
   const [clock, setClock] = React.useState("");
 
-  // Global Topbar E-STOP + AI Advisor + Shift Handover + V5.0 Palette/Wallboard state
+  // Global Topbar E-STOP + ARIA Assistant + AI Advisor + Shift Handover + Palette/Wallboard state
   const [advisorOpen, setAdvisorOpen] = React.useState(false);
+  const [ariaOpen, setAriaOpen] = React.useState(false);
   const [shiftOpen, setShiftOpen] = React.useState(false);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [wallboardMode, setWallboardMode] = React.useState(false);
@@ -267,9 +268,9 @@ export function ScadaShell({
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <span className="font-extrabold text-lg tracking-tight">NEXUS</span>
-                <Badge variant="default" className="text-[10px] px-1.5 py-0">
-                  V6.0
+                <span className="font-extrabold text-base tracking-tight">NEXUS SCADA</span>
+                <Badge variant="default" className="text-[9px] px-1.5 py-0">
+                  ENTERPRISE
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">IIoT • MES • EMS • CMMS</p>
@@ -376,7 +377,10 @@ export function ScadaShell({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-extrabold">NEXUS SCADA V7.0</span>
+                <span className="text-sm font-extrabold">NEXUS SCADA</span>
+                <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-cyan-500/40 text-cyan-400">
+                  ENTERPRISE
+                </Badge>
                 <Badge
                   variant={
                     session.role === "VIEWER"
@@ -444,11 +448,11 @@ export function ScadaShell({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setAdvisorOpen(true)}
+              onClick={() => setAriaOpen(true)}
               className="border-indigo-500/40 bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 font-bold"
             >
               <BrainCircuit className="h-4 w-4" />
-              <span className="hidden md:inline">AI Chẩn đoán Sự cố</span>
+              <span className="hidden md:inline">Trợ lý Kỹ thuật ARIA</span>
             </Button>
 
             {eStopActive ? (
@@ -523,7 +527,7 @@ export function ScadaShell({
         onToggleWallboard={toggleWallboardMode}
       />
 
-      <CopilotWidget />
+      <CopilotWidget open={ariaOpen} onOpenChange={setAriaOpen} />
 
       {/* Global 2-Step E-STOP Modal */}
       {eStopModalOpen && (

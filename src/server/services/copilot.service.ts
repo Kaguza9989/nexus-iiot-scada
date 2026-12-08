@@ -1,12 +1,111 @@
-import { GoogleGenAI } from "@google/genai";
 import { prisma } from "@/lib/prisma";
 import { plantEngine } from "@/server/engine/plant-engine";
 
 export interface CopilotReply {
   answer: string;
-  engine: "GEMINI_4_HYDROGEN" | "LOCAL_CONTEXT_AI";
-  interactionId?: string;
+  engine: "ARIA_LIVE_LLM" | "ARIA_OFFLINE_ENGINE";
+  model?: string;
   generatedAt: string;
+}
+
+export interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+const DEFAULT_AI_BASE_URL = "https://ai.starimg.ru/v1";
+const DEFAULT_MODEL_ID = "gemini-3.8-flash";
+
+const globalForAria = globalThis as unknown as {
+  __nexusAriaModelCache?: Map<string, string>;
+};
+
+const modelCache =
+  globalForAria.__nexusAriaModelCache ?? new Map<string, string>();
+globalForAria.__nexusAriaModelCache = modelCache;
+
+function normalizeAiBaseUrl(raw?: string): string {
+  const cleaned = (raw || "").trim().replace(/\/+$/, "");
+  if (!cleaned) {
+    return DEFAULT_AI_BASE_URL;
+  }
+  if (/^https?:\/\/starimg\.ru$/i.test(cleaned)) {
+    return DEFAULT_AI_BASE_URL;
+  }
+  if (/\/v1$/i.test(cleaned)) {
+    return cleaned;
+  }
+  return `${cleaned}/v1`;
+}
+
+async function resolveBestModelId(baseUrl: string, apiKey: string): Promise<string> {
+  const cacheKey = `${baseUrl}:${apiKey.slice(0, 12)}`;
+  const cached = modelCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const res = await fetch(`${baseUrl}/models`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (res.ok) {
+      const payload = (await res.json()) as {
+        data?: Array<{ id?: string }>;
+        models?: Array<{ id?: string; slug?: string }>;
+      };
+
+      const ids: string[] = [];
+      for (const item of payload.data ?? []) {
+        if (item.id) ids.push(item.id);
+      }
+      for (const item of payload.models ?? []) {
+        if (item.id) ids.push(item.id);
+        else if (item.slug) ids.push(item.slug);
+      }
+
+      if (ids.length > 0) {
+        const picked =
+          ids.find((id) => /gemini-3\.8/i.test(id)) ||
+          ids.find((id) => /hydrogen/i.test(id)) ||
+          ids.find((id) => /neon/i.test(id)) ||
+          ids.find((id) => /gemini/i.test(id)) ||
+          ids[0] ||
+          DEFAULT_MODEL_ID;
+
+        modelCache.set(cacheKey, picked);
+        return picked;
+      }
+    }
+  } catch (err) {
+    console.warn("[ARIA_MODEL_DISCOVERY_FALLBACK]", err instanceof Error ? err.message : err);
+  }
+
+  return DEFAULT_MODEL_ID;
+}
+
+function extractChatContent(rawContent: unknown): string {
+  if (typeof rawContent === "string") {
+    return rawContent.trim();
+  }
+  if (Array.isArray(rawContent)) {
+    return rawContent
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object" && "text" in part) {
+          return String((part as { text?: unknown }).text ?? "");
+        }
+        return "";
+      })
+      .join("\n")
+      .trim();
+  }
+  return "";
 }
 
 async function buildLivePlantContext(): Promise<string> {
@@ -124,40 +223,77 @@ export async function askIndustrialCopilot(params: {
   message: string;
   apiKey?: string;
   previousInteractionId?: string;
+  history?: ChatTurn[];
 }): Promise<CopilotReply> {
   const ctxJson = await buildLivePlantContext();
-  const key = params.apiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
+  const key =
+    params.apiKey?.trim() ||
+    process.env.AI_API_KEY?.trim() ||
+    process.env.GEMINI_API_KEY?.trim();
 
   if (key) {
     try {
-      const client = new GoogleGenAI({ apiKey: key });
-      const systemInstruction = `Bạn là NEXUS AI Copilot — Trợ lý Kỹ sư Trưởng SCADA/IIoT tại Nhà máy Thực phẩm & Đồ uống VSIP-02 (Bình Dương). Hãy trả lời ngắn gọn, chính xác bằng Tiếng Việt kỹ thuật dựa trên dữ liệu Telemetry thời gian thực sau (JSON): ${ctxJson}`;
+      const baseUrl = normalizeAiBaseUrl(process.env.AI_BASE_URL);
+      const model = await resolveBestModelId(baseUrl, key);
 
-      const interaction = await client.interactions.create({
-        model: "gemini-4-hydrogen",
-        system_instruction: systemInstruction,
-        input: params.message,
-        ...(params.previousInteractionId
-          ? { previous_interaction_id: params.previousInteractionId }
-          : {}),
+      const systemPrompt = [
+        "Bạn là ARIA — Trợ lý Kỹ sư Trưởng Tự động hóa & Vận hành SCADA/IIoT của Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương).",
+        "Quy tắc bắt buộc:",
+        "- Trả lời hoàn toàn bằng Tiếng Việt kỹ thuật chuyên nghiệp, súc tích, rõ ràng, trình bày bằng tiêu đề ngắn (###), gạch đầu dòng (- ) và **in đậm** thông số quan trọng.",
+        "- Luôn phân tích trực tiếp dựa trên các con số Telemetry thời gian thực dưới đây (nhiệt độ, RPM, áp suất, OEE, cảnh báo, pH nước thải QCVN 40, năng lượng EVN, Blockchain) và đưa ra khuyến nghị thao tác cụ thể trên nhà máy.",
+        "- KHÔNG BAO GIỜ tự nhận là Gemini, Google hay tiết lộ tên model nội bộ.",
+        `Dữ liệu Telemetry thời gian thực hiện tại (JSON): ${ctxJson}`,
+      ].join("\n");
+
+      const recentHistory = (params.history ?? []).slice(-6).map((t) => ({
+        role: t.role,
+        content: t.content,
+      }));
+
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.35,
+          max_tokens: 900,
+          messages: [
+            { role: "system", content: systemPrompt },
+            ...recentHistory,
+            { role: "user", content: params.message },
+          ],
+        }),
+        signal: AbortSignal.timeout(25_000),
       });
 
-      if (interaction.output_text) {
-        return {
-          answer: interaction.output_text,
-          engine: "GEMINI_4_HYDROGEN",
-          interactionId: interaction.id,
-          generatedAt: new Date().toISOString(),
+      if (res.ok) {
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: unknown } }>;
         };
+        const answer = extractChatContent(json.choices?.[0]?.message?.content);
+        if (answer) {
+          return {
+            answer,
+            engine: "ARIA_LIVE_LLM",
+            model,
+            generatedAt: new Date().toISOString(),
+          };
+        }
+      } else {
+        const errText = await res.text().catch(() => "");
+        console.warn("[ARIA_LLM_HTTP_ERROR]", res.status, errText.slice(0, 200));
       }
     } catch (err) {
-      console.warn("[NEXUS_COPILOT_GEMINI_FALLBACK]", err instanceof Error ? err.message : err);
+      console.warn("[ARIA_LLM_FALLBACK]", err instanceof Error ? err.message : err);
     }
   }
 
   return {
     answer: buildLocalVietnameseResponse(params.message, ctxJson),
-    engine: "LOCAL_CONTEXT_AI",
+    engine: "ARIA_OFFLINE_ENGINE",
     generatedAt: new Date().toISOString(),
   };
 }
@@ -169,7 +305,10 @@ export async function analyzeVisionImage(params: {
   fileName?: string;
   apiKey?: string;
 }) {
-  const key = params.apiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
+  const key =
+    params.apiKey?.trim() ||
+    process.env.AI_API_KEY?.trim() ||
+    process.env.GEMINI_API_KEY?.trim();
   const isPpe = params.cameraCode === "CAM-01";
   const cameraName = isPpe
     ? "CAM-01 (An toàn Lao động PPE & LOTO)"
@@ -177,40 +316,70 @@ export async function analyzeVisionImage(params: {
 
   if (key) {
     try {
-      const client = new GoogleGenAI({ apiKey: key });
+      const baseUrl = normalizeAiBaseUrl(process.env.AI_BASE_URL);
+      const model = await resolveBestModelId(baseUrl, key);
       const rawBase64 = params.imageBase64.replace(/^data:image\/\w+;base64,/, "");
       const prompt = isPpe
-        ? "Phân tích ảnh hiện trường nhà máy dưới góc độ An toàn Lao động PPE (mũ bảo hộ, áo phản quang, khu vực nguy hiểm). Trả lời 2 câu tiếng Việt súc tích kèm đánh giá Đạt/Vi phạm."
-        : "Phân tích ảnh dây chuyền đóng gói chai/sản phẩm thực phẩm dưới góc độ QC (nắp chai, móp méo, nhãn mác). Trả lời 2 câu tiếng Việt súc tích kèm đánh giá Đạt/Lỗi.";
+        ? "Phân tích ảnh hiện trường nhà máy dưới góc độ An toàn Lao động PPE (mũ bảo hộ, áo phản quang, khu vực nguy hiểm). Trả lời 2 câu tiếng Việt súc tích kèm đánh giá Đạt hoặc Vi phạm."
+        : "Phân tích ảnh dây chuyền đóng gói chai/sản phẩm thực phẩm dưới góc độ QC (nắp chai, móp méo, nhãn mác). Trả lời 2 câu tiếng Việt súc tích kèm đánh giá Đạt hoặc Lỗi.";
 
-      const interaction = await client.interactions.create({
-        model: "gemini-4-hydrogen",
-        input: [
-          { type: "text", text: prompt },
-          { type: "image", data: rawBase64, mime_type: params.mimeType },
-        ],
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          max_tokens: 300,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                {
+                  type: "image_url",
+                  image_url: { url: `data:${params.mimeType};base64,${rawBase64}` },
+                },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(25_000),
       });
 
-      if (interaction.output_text) {
-        const text = interaction.output_text;
-        const flagged = /vi phạm|thiếu|lỗi|móp|hỏng|không đội/i.test(text);
-        return {
-          cameraCode: params.cameraCode,
-          cameraName,
-          eventType: isPpe ? (flagged ? "PPE_VIOLATION" : "PPE_COMPLIANT") : flagged ? "QC_REJECT" : "QC_PASS",
-          label: text.slice(0, 180),
-          confidence: 96.8,
-          actionTaken: flagged
-            ? isPpe
-              ? "Phát còi cảnh báo vùng LOTO & ghi log HSE"
-              : "Kích hoạt tay gạt khí nén loại bỏ sản phẩm lỗi"
-            : "Đạt chuẩn — Tiếp tục dây chuyền bình thường",
-          severity: flagged ? "WARN" : "INFO",
-          engine: "GEMINI_4_HYDROGEN_VISION",
+      if (res.ok) {
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: unknown } }>;
         };
+        const text = extractChatContent(json.choices?.[0]?.message?.content);
+        if (text) {
+          const flagged = /vi phạm|thiếu|lỗi|móp|hỏng|không đội/i.test(text);
+          return {
+            cameraCode: params.cameraCode,
+            cameraName,
+            eventType: isPpe
+              ? flagged
+                ? "PPE_VIOLATION"
+                : "PPE_COMPLIANT"
+              : flagged
+              ? "QC_REJECT"
+              : "QC_PASS",
+            label: text.slice(0, 220),
+            confidence: 96.8,
+            actionTaken: flagged
+              ? isPpe
+                ? "Phát còi cảnh báo vùng LOTO & ghi log HSE"
+                : "Kích hoạt tay gạt khí nén loại bỏ sản phẩm lỗi"
+              : "Đạt chuẩn — Tiếp tục dây chuyền bình thường",
+            severity: flagged ? "WARN" : "INFO",
+            engine: "ARIA_EDGE_VISION",
+          };
+        }
       }
     } catch (err) {
-      console.warn("[NEXUS_VISION_FALLBACK]", err instanceof Error ? err.message : err);
+      console.warn("[ARIA_VISION_FALLBACK]", err instanceof Error ? err.message : err);
     }
   }
 
@@ -239,7 +408,7 @@ export async function analyzeVisionImage(params: {
       ? isPpe
         ? "Cảnh báo HSE tại chỗ & khóa cảnh báo vùng LOTO"
         : "Kích hoạt tay gạt khí nén loại bỏ chai lỗi"
-      : "Đạt chuẩn kiểm định Edge Vision — Tiếp tục vận hành",
+      : "Đạt chuẩn kiểm định Thị giác Biên — Tiếp tục vận hành",
     severity: simulatedDefect ? "WARN" : "INFO",
     engine: "LOCAL_EDGE_VISION",
   };

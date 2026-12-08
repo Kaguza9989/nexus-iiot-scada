@@ -20,6 +20,7 @@ export async function POST(req: NextRequest) {
       message: parsed.data.message,
       apiKey: parsed.data.apiKey,
       previousInteractionId: parsed.data.previousInteractionId,
+      history: parsed.data.history,
     });
 
     return NextResponse.json(reply);

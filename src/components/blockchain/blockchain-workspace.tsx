@@ -46,6 +46,45 @@ interface ChainState {
   blocks: BlockItem[];
 }
 
+const PAYLOAD_LABELS: Record<string, string> = {
+  plant: "Đơn vị vận hành",
+  genesisNote: "Thông tin khởi tạo",
+  station: "Trạm quan trắc",
+  standard: "Quy chuẩn áp dụng",
+  phLevel: "Độ pH nước thải",
+  wastewaterFlowLpm: "Lưu lượng xả thải (L/phút)",
+  pm25UgM3: "Bụi mịn PM2.5 (µg/m³)",
+  coPpm: "Khí CO (ppm)",
+  nh3Ppm: "Khí NH3 (ppm)",
+  qcvnCompliant: "Đạt chuẩn QCVN 40",
+  lotNumber: "Số lô sản xuất",
+  recipeName: "Công thức sản xuất",
+  peakTempC: "Nhiệt độ thanh trùng đỉnh (°C)",
+  holdDurationSec: "Thời gian giữ nhiệt CCP (giây)",
+  volumeLiters: "Sản lượng mẻ (Lít)",
+  haccpStatus: "Thẩm định HACCP",
+  tamperedNotice: "Cảnh báo can thiệp trái phép",
+};
+
+function formatBlockPayloadRows(payloadJson: string): Array<{ label: string; value: string; alert?: boolean }> {
+  try {
+    const obj = JSON.parse(payloadJson) as Record<string, unknown>;
+    return Object.entries(obj).map(([key, val]) => {
+      let formatted = String(val);
+      if (typeof val === "boolean") {
+        formatted = val ? "Đạt chuẩn" : "Không đạt";
+      }
+      return {
+        label: PAYLOAD_LABELS[key] || key,
+        value: formatted,
+        alert: key === "tamperedNotice",
+      };
+    });
+  } catch {
+    return [{ label: "Dữ liệu khối", value: payloadJson }];
+  }
+}
+
 export function BlockchainWorkspaceClient({
   initialChain,
   canMint,
@@ -59,7 +98,7 @@ export function BlockchainWorkspaceClient({
 
   async function handleMintEnvBlock() {
     if (!canMint) {
-      toast("Vai trò hiện tại không có quyền đúc Block mới.", "warning");
+      toast("Vai trò hiện tại không có quyền ghi nhận khối quan trắc mới.", "warning");
       return;
     }
     setBusy(true);
@@ -67,11 +106,11 @@ export function BlockchainWorkspaceClient({
       const res = await fetch("/api/blockchain", { method: "POST" });
       const json = (await res.json()) as { chain?: ChainState; error?: string };
       if (!res.ok || !json.chain) {
-        toast(json.error || "Không thể đúc Block mới.", "warning");
+        toast(json.error || "Không thể ghi nhận khối quan trắc mới.", "warning");
         return;
       }
       setChain(json.chain);
-      toast(`Đã đúc Block #${json.chain.totalBlocks - 1} QCVN 40 lên Chuỗi khối!`, "success");
+      toast(`Đã ghi nhận Khối #${json.chain.totalBlocks - 1} quan trắc QCVN 40 lên Chuỗi khối!`, "success");
     } finally {
       setBusy(false);
     }
@@ -106,20 +145,20 @@ export function BlockchainWorkspaceClient({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 flex-wrap mb-1">
-            <Badge variant="default">Blockchain Traceability &amp; Smart Contract</Badge>
-            <Badge variant="outline">Merkle Tree • Validator PoA • QR Passport</Badge>
+            <Badge variant="default">Chuỗi khối Truy xuất &amp; Hợp đồng Thông minh</Badge>
+            <Badge variant="outline">Merkle Tree • Xác thực PoA • Hộ chiếu QR</Badge>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold">
             Chuỗi khối Xác thực Nguồn gốc &amp; Môi trường (Nexus Chain)
           </h1>
           <p className="text-sm text-muted-foreground">
-            Mỗi lô thanh trùng HACCP và bản ghi QCVN 40:2011/BTNMT được đúc thành Block bất biến kèm Merkle Root &amp; Mã QR công khai.
+            Mỗi lô thanh trùng HACCP và bản ghi QCVN 40:2011/BTNMT được niêm phong thành Khối bất biến kèm Merkle Root &amp; Mã QR công khai.
           </p>
         </div>
 
         <Button onClick={() => void handleMintEnvBlock()} disabled={!canMint || busy}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-          Đúc Block QCVN 40 ngay
+          Ghi nhận Khối Quan trắc QCVN
         </Button>
       </div>
 
@@ -140,8 +179,8 @@ export function BlockchainWorkspaceClient({
           <div>
             <p className={`text-base font-extrabold ${chain.valid ? "text-emerald-400" : "text-rose-400"}`}>
               {chain.valid
-                ? `SMART CONTRACT VERIFIED — TOÀN BỘ ${chain.validBlocks}/${chain.totalBlocks} BLOCK NGUYÊN VẸN 100%`
-                : `CẢNH BÁO: PHÁT HIỆN SAI LỆCH HASH / MERKLE ROOT TẠI BLOCK #${chain.tamperedBlockNumber}`}
+                ? `HỢP ĐỒNG THÔNG MINH ĐÃ XÁC THỰC — TOÀN BỘ ${chain.validBlocks}/${chain.totalBlocks} KHỐI NGUYÊN VẸN 100%`
+                : `CẢNH BÁO: PHÁT HIỆN SAI LỆCH HASH / MERKLE ROOT TẠI KHỐI #${chain.tamperedBlockNumber}`}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
               {chain.valid
@@ -186,7 +225,7 @@ export function BlockchainWorkspaceClient({
                 </Badge>
                 <span className="font-mono font-extrabold text-primary">{b.refCode}</span>
                 <Badge variant={b.isIntact ? "success" : "destructive"}>
-                  {b.isIntact ? "SMART CONTRACT VERIFIED" : "HASH MISMATCH (TAMPERED)"}
+                  {b.isIntact ? "ĐÃ XÁC THỰC NGUYÊN VẸN" : "PHÁT HIỆN SAI LỆCH DỮ LIỆU"}
                 </Badge>
               </div>
 
@@ -245,16 +284,31 @@ export function BlockchainWorkspaceClient({
                   <strong className="text-foreground">Validator Sig:</strong> {b.validatorSignature}
                 </p>
               </div>
-              <div className="rounded-xl border bg-slate-950/80 p-3 space-y-1">
-                <div className="flex justify-between text-[11px] text-slate-400">
-                  <span suppressHydrationWarning>Mined: {new Date(b.minedAtIso).toLocaleString("vi-VN")}</span>
+              <div className="rounded-xl border bg-slate-950/80 p-3 space-y-2.5">
+                <div className="flex justify-between text-[11px] text-slate-400 border-b border-slate-800 pb-1.5">
+                  <span suppressHydrationWarning>Xác thực lúc: {new Date(b.minedAtIso).toLocaleString("vi-VN")}</span>
                   {b.carbonKgPerBatch > 0 && (
-                    <span className="text-emerald-400 font-bold">Carbon: {b.carbonKgPerBatch} kg CO₂</span>
+                    <span className="text-emerald-400 font-bold">Phát thải: {b.carbonKgPerBatch} kg CO₂</span>
                   )}
                 </div>
-                <pre className="text-[11px] text-slate-200 overflow-x-auto whitespace-pre-wrap break-all">
-                  {b.payloadJson}
-                </pre>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] font-sans">
+                  {formatBlockPayloadRows(b.payloadJson).map((item, idx) => (
+                    <div key={idx} className="flex flex-col border-b border-slate-900 pb-1">
+                      <span className="text-slate-400 text-[10px]">{item.label}</span>
+                      <span className={`font-semibold break-words ${item.alert ? "text-rose-400" : "text-slate-100"}`}>
+                        {item.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <details className="text-[10px] text-slate-500">
+                  <summary className="cursor-pointer hover:text-cyan-400 select-none">
+                    Xem dữ liệu JSON gốc
+                  </summary>
+                  <pre className="mt-1.5 text-[10px] font-mono text-slate-300 overflow-x-auto whitespace-pre-wrap break-all bg-slate-900/70 rounded p-2">
+                    {b.payloadJson}
+                  </pre>
+                </details>
               </div>
             </CardContent>
           </Card>

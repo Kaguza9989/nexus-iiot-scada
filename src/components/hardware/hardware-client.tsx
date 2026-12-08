@@ -153,7 +153,7 @@ export function HardwareIntegrationClient({
           onClick={() => setActiveTab("UNS")}
         >
           <FolderTree className="h-4 w-4" />
-          ISA-95 UNS Tag Browser (OPC-UA / Sparkplug B)
+          Cây Dữ liệu ISA-95 (UNS)
         </Button>
         <Button
           size="sm"
@@ -161,7 +161,7 @@ export function HardwareIntegrationClient({
           onClick={() => setActiveTab("SDK")}
         >
           <Cpu className="h-4 w-4" />
-          Edge Gateway SDK (ESP32 / PLC)
+          Cổng Mở rộng Phần cứng (Edge SDK)
         </Button>
       </div>
 

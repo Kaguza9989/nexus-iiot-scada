@@ -141,7 +141,7 @@ export function ExecutiveReportModal({
                 NHÀ MÁY THỰC PHẨM &amp; ĐỒ UỐNG VSIP-02
               </p>
               <p className="text-[11px] text-slate-600">
-                KCN VSIP II, Bình Dương • Hệ thống Giám sát NEXUS SCADA V5.0
+                KCN VSIP II, Bình Dương • Hệ thống Giám sát NEXUS SCADA Enterprise
               </p>
               <p className="text-[11px] font-mono text-slate-500">Số hiệu: {reportCode}</p>
             </div>

@@ -151,6 +151,15 @@ export const copilotQuerySchema = z.object({
   message: z.string().min(2, "Vui lòng nhập câu hỏi").max(1500),
   apiKey: z.string().max(200).optional(),
   previousInteractionId: z.string().max(120).optional(),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().max(3000),
+      })
+    )
+    .max(10)
+    .optional(),
 });
 
 export const visionEventSchema = z.object({

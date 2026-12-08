@@ -115,7 +115,7 @@ export function CommandPalette({
       {
         id: "nav-vision",
         group: "Phân hệ",
-        label: "Thị giác Máy tính (AI Vision PPE & QC)",
+        label: "Giám sát Thị giác AI (An toàn PPE & QC)",
         keywords: "vision camera ai ppe qc bottle",
         badge: "/vision",
         icon: ScanEye,
@@ -124,7 +124,7 @@ export function CommandPalette({
       {
         id: "nav-blockchain",
         group: "Phân hệ",
-        label: "Chuỗi khối Blockchain & QR Traceability",
+        label: "Chuỗi khối & Truy xuất QR",
         keywords: "blockchain merkle qr passport trace",
         badge: "/blockchain",
         icon: Blocks,
@@ -230,7 +230,7 @@ export function CommandPalette({
       {
         id: "act-advisor",
         group: "Thao tác Nhanh",
-        label: "Mở Trợ lý AI Chẩn đoán Nguyên nhân Gốc rễ",
+        label: "Mở Chẩn đoán Nguyên nhân Gốc rễ (ARIA)",
         keywords: "ai advisor chan doan",
         badge: "AI",
         icon: BrainCircuit,
@@ -349,7 +349,7 @@ export function CommandPalette({
 
         <div className="px-4 py-2 border-t border-slate-800 bg-slate-900/60 text-[11px] text-slate-400 flex items-center justify-between">
           <span>↑↓ Di chuyển • Enter thực thi • Esc đóng</span>
-          <span className="font-mono">NEXUS Command Center V5.0</span>
+          <span className="font-mono">NEXUS SCADA • ENTERPRISE</span>
         </div>
       </div>
     </div>

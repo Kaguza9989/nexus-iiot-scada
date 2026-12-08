@@ -60,7 +60,7 @@ export default async function HomePage() {
           <div className="max-w-5xl mx-auto text-center space-y-6">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border bg-card text-xs font-bold text-primary shadow-sm">
               <Activity className="h-3.5 w-3.5" />
-              <span>AI Vision &amp; LLM Copilot • Blockchain QR Traceability • Real-Time IIoT SCADA</span>
+              <span>Giám sát Thị giác AI &amp; Trợ lý ARIA • Chuỗi khối Truy xuất QR • IIoT SCADA Thời gian thực</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-tight">

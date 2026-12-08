@@ -218,11 +218,11 @@ export function VisionWorkspaceClient({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 flex-wrap mb-1">
-            <Badge variant="default">AI Vision &amp; Edge Camera</Badge>
-            <Badge variant="outline">YOLOv8 / Gemini Vision Multimodal</Badge>
+            <Badge variant="default">Giám sát Thị giác AI &amp; Camera Biên</Badge>
+            <Badge variant="outline">Phân tích Hình ảnh Thời gian thực</Badge>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold">
-            Giám sát Thị giác Máy tính AIoT (PPE &amp; Đóng gói QC)
+            Giám sát Thị giác AI (An toàn PPE &amp; Kiểm định QC)
           </h1>
           <p className="text-sm text-muted-foreground">
             Nhận diện an toàn lao động khu vực bồn áp suất/LOTO và tự động phân loại chai lỗi trên băng chuyền VSIP-02.
