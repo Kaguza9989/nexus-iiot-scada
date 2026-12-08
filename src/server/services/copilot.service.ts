@@ -1,3 +1,5 @@
+import http from "node:http";
+import https from "node:https";
 import type { SessionPayload } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getCurrentShiftInfo, QCVN_THRESHOLDS } from "@/lib/utils";
@@ -516,6 +518,64 @@ function normalizeAiBaseUrl(raw?: string): string {
   return `${cleaned}/v1`;
 }
 
+async function requestJsonIpv4<T>(
+  urlStr: string,
+  opts: {
+    method: "GET" | "POST";
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs: number;
+  }
+): Promise<{ ok: boolean; status: number; data: T | null; rawText: string }> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(urlStr);
+    const transport = parsed.protocol === "http:" ? http : https;
+    const reqHeaders: Record<string, string> = {
+      Accept: "application/json",
+      ...(opts.headers || {}),
+    };
+    if (opts.body !== undefined) {
+      reqHeaders["Content-Length"] = String(Buffer.byteLength(opts.body, "utf8"));
+    }
+
+    const req = transport.request(
+      parsed,
+      {
+        method: opts.method,
+        family: 4,
+        headers: reqHeaders,
+        timeout: opts.timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          const rawText = Buffer.concat(chunks).toString("utf8");
+          const status = res.statusCode ?? 0;
+          const ok = status >= 200 && status < 300;
+          let data: T | null = null;
+          try {
+            data = JSON.parse(rawText) as T;
+          } catch {
+            data = null;
+          }
+          resolve({ ok, status, data, rawText });
+        });
+      }
+    );
+
+    req.on("timeout", () => {
+      req.destroy(new Error(`Timeout after ${opts.timeoutMs}ms`));
+    });
+    req.on("error", (err) => reject(err));
+
+    if (opts.body !== undefined) {
+      req.write(opts.body, "utf8");
+    }
+    req.end();
+  });
+}
+
 async function resolveBestModelId(baseUrl: string, apiKey: string): Promise<string> {
   const cacheKey = `${baseUrl}:${apiKey.slice(0, 12)}`;
   const cached = modelCache.get(cacheKey);
@@ -524,20 +584,19 @@ async function resolveBestModelId(baseUrl: string, apiKey: string): Promise<stri
   }
 
   try {
-    const res = await fetch(`${baseUrl}/models`, {
+    const res = await requestJsonIpv4<{
+      data?: Array<{ id?: string }>;
+      models?: Array<{ id?: string; slug?: string }>;
+    }>(`${baseUrl}/models`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${apiKey}`,
       },
-      signal: AbortSignal.timeout(10_000),
+      timeoutMs: 6_000,
     });
 
-    if (res.ok) {
-      const payload = (await res.json()) as {
-        data?: Array<{ id?: string }>;
-        models?: Array<{ id?: string; slug?: string }>;
-      };
-
+    if (res.ok && res.data) {
+      const payload = res.data;
       const ids: string[] = [];
       for (const item of payload.data ?? []) {
         if (item.id) ids.push(item.id);
@@ -564,6 +623,7 @@ async function resolveBestModelId(baseUrl: string, apiKey: string): Promise<stri
     console.warn("[ARIA_MODEL_DISCOVERY_FALLBACK]", err instanceof Error ? err.message : err);
   }
 
+  modelCache.set(cacheKey, DEFAULT_MODEL_ID);
   return DEFAULT_MODEL_ID;
 }
 
@@ -1749,6 +1809,97 @@ function buildSystemPrompt(ctxJson: string, actor?: SessionPayload): string {
     .join("\n");
 }
 
+async function tryExecuteOfflineCommand(
+  message: string,
+  actor: SessionPayload | undefined,
+  ipAddress: string
+): Promise<{
+  answer: string;
+  executedActions: ExecutedAction[];
+  uiActions: UiAction[];
+} | null> {
+  const q = message.toLowerCase();
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+
+  if (/cảnh báo.*isa|isa.*cảnh báo|xác nhận.*cảnh báo|ack.*alarm|clear.*alarm|đóng.*cảnh báo/i.test(q)) {
+    const isClear = /xóa|đóng|clear|hết sạch|dọn/i.test(q);
+    calls.push({
+      name: "manage_isa182_alarms",
+      args: { action: isClear ? "CLEAR_ALL" : "ACK_ALL" },
+    });
+  } else if (/van.*100%|hết công suất|mở van.*(\d+)/i.test(q)) {
+    const m = q.match(/(\d+)\s*%/);
+    const pct = /hết công suất/i.test(q) ? 100 : m ? Number(m[1]) : 100;
+    calls.push({
+      name: "control_device",
+      args: { deviceCode: "VLV-01", valvePercent: pct, powerOn: pct > 0 },
+    });
+  } else if (/tần số|biến tần|mtr-01/i.test(q) && /(\d+)\s*hz/i.test(q)) {
+    const m = q.match(/(\d+)\s*hz/i);
+    calls.push({
+      name: "control_device",
+      args: { deviceCode: "MTR-01", frequencyHz: Number(m![1]) },
+    });
+  } else if (/\bpid\b/i.test(q) && /(bật|mở|tắt|kích hoạt)/i.test(q)) {
+    const enabled = !/tắt/i.test(q);
+    const spMatch = q.match(/(\d{2})\s*(độ|°c)/i);
+    calls.push({
+      name: "set_pid_control",
+      args: {
+        enabled,
+        ...(spMatch ? { setpointTempC: Number(spMatch[1]) } : {}),
+      },
+    });
+  } else if (/cao điểm|bình thường|biểu giá|evn/i.test(q) && /(chuyển|đổi|đưa|sang|về)/i.test(q)) {
+    calls.push({
+      name: "set_ems_tariff",
+      args: { tariffType: /cao điểm/i.test(q) ? "PEAK" : "NORMAL" },
+    });
+  } else if (/(chuyển|mở|vào).*trang/i.test(q)) {
+    let nav: string | undefined;
+    if (/cảnh báo|isa|luật/i.test(q)) nav = "/rules";
+    else if (/chuỗi khối|blockchain|qr/i.test(q)) nav = "/blockchain";
+    else if (/bảo trì|cmms|phiếu/i.test(q)) nav = "/cmms";
+    else if (/điện|năng lượng|ems/i.test(q)) nav = "/ems";
+    else if (/mes|sản xuất|haccp/i.test(q)) nav = "/mes";
+    else if (/vision|camera|thị giác/i.test(q)) nav = "/vision";
+    else if (/audit|nhật ký|esg/i.test(q)) nav = "/audit";
+    else if (/edge|uns|phần cứng/i.test(q)) nav = "/hardware";
+    else if (/oee|telemetry/i.test(q)) nav = "/analytics";
+    else if (/scada|p&id/i.test(q)) nav = "/scada";
+    if (nav) {
+      calls.push({ name: "control_ui", args: { navigateTo: nav } });
+    }
+  }
+
+  if (calls.length === 0) return null;
+
+  const executedActions: ExecutedAction[] = [];
+  const uiActions: UiAction[] = [];
+  for (let i = 0; i < calls.length; i++) {
+    const c = calls[i]!;
+    const res = await executeAriaTool(
+      {
+        id: `offline-${i}`,
+        type: "function",
+        function: { name: c.name, arguments: JSON.stringify(c.args) },
+      },
+      actor,
+      ipAddress
+    );
+    executedActions.push(res.action);
+    if (res.uiAction) uiActions.push(res.uiAction);
+  }
+
+  return {
+    answer: executedActions
+      .map((a) => `- **${a.ok ? "Đã thực thi" : "Không thành công"}:** ${a.detail}`)
+      .join("\n"),
+    executedActions,
+    uiActions,
+  };
+}
+
 export async function askIndustrialCopilot(params: {
   message: string;
   apiKey?: string;
@@ -1785,7 +1936,15 @@ export async function askIndustrialCopilot(params: {
 
       for (let round = 0; round < 3; round++) {
         const allowTools = round < 2;
-        const res = await fetch(`${baseUrl}/chat/completions`, {
+        const res = await requestJsonIpv4<{
+          choices?: Array<{
+            message?: {
+              role?: string;
+              content?: unknown;
+              tool_calls?: OpenAiToolCall[];
+            };
+          }>;
+        }>(`${baseUrl}/chat/completions`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${key}`,
@@ -1804,24 +1963,15 @@ export async function askIndustrialCopilot(params: {
               ...convoMessages,
             ],
           }),
-          signal: AbortSignal.timeout(25_000),
+          timeoutMs: 25_000,
         });
 
-        if (!res.ok) {
-          const errText = await res.text().catch(() => "");
-          console.warn("[ARIA_LLM_HTTP_ERROR]", res.status, errText.slice(0, 200));
+        if (!res.ok || !res.data) {
+          console.warn("[ARIA_LLM_HTTP_ERROR]", res.status, res.rawText.slice(0, 200));
           break;
         }
 
-        const json = (await res.json()) as {
-          choices?: Array<{
-            message?: {
-              role?: string;
-              content?: unknown;
-              tool_calls?: OpenAiToolCall[];
-            };
-          }>;
-        };
+        const json = res.data;
 
         const assistantMsg = json.choices?.[0]?.message;
         const toolCalls = assistantMsg?.tool_calls;
@@ -1884,6 +2034,23 @@ export async function askIndustrialCopilot(params: {
     }
   }
 
+  const offlineExec = await tryExecuteOfflineCommand(
+    params.message,
+    params.actor,
+    ip
+  );
+  if (offlineExec) {
+    return {
+      answer: offlineExec.answer,
+      engine: "ARIA_OFFLINE_ENGINE",
+      generatedAt: new Date().toISOString(),
+      executedActions: offlineExec.executedActions,
+      ...(offlineExec.uiActions.length > 0
+        ? { uiActions: offlineExec.uiActions }
+        : {}),
+    };
+  }
+
   return {
     answer: buildLocalVietnameseResponse(params.message, initialCtxJson),
     engine: "ARIA_OFFLINE_ENGINE",
@@ -1916,7 +2083,9 @@ export async function analyzeVisionImage(params: {
         ? "Phân tích ảnh hiện trường nhà máy dưới góc độ An toàn Lao động PPE (mũ bảo hộ, áo phản quang, khu vực nguy hiểm). Trả lời 2 câu tiếng Việt súc tích kèm đánh giá Đạt hoặc Vi phạm."
         : "Phân tích ảnh dây chuyền đóng gói chai/sản phẩm thực phẩm dưới góc độ QC (nắp chai, móp méo, nhãn mác). Trả lời 2 câu tiếng Việt súc tích kèm đánh giá Đạt hoặc Lỗi.";
 
-      const res = await fetch(`${baseUrl}/chat/completions`, {
+      const res = await requestJsonIpv4<{
+        choices?: Array<{ message?: { content?: unknown } }>;
+      }>(`${baseUrl}/chat/completions`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${key}`,
@@ -1939,13 +2108,11 @@ export async function analyzeVisionImage(params: {
             },
           ],
         }),
-        signal: AbortSignal.timeout(25_000),
+        timeoutMs: 25_000,
       });
 
-      if (res.ok) {
-        const json = (await res.json()) as {
-          choices?: Array<{ message?: { content?: unknown } }>;
-        };
+      if (res.ok && res.data) {
+        const json = res.data;
         const text = extractChatContent(json.choices?.[0]?.message?.content);
         if (text) {
           const flagged = /vi phạm|thiếu|lỗi|móp|hỏng|không đội/i.test(text);
