@@ -52,6 +52,14 @@ export function RulesAlarmsClient({
   const { toast } = useToast();
   const [rules, setRules] = React.useState(initialRules);
   const [alarms, setAlarms] = React.useState(initialAlarms);
+
+  React.useEffect(() => {
+    setRules(initialRules);
+  }, [initialRules]);
+
+  React.useEffect(() => {
+    setAlarms(initialAlarms);
+  }, [initialAlarms]);
   const [alarmTab, setAlarmTab] = React.useState<"ALL" | "UNACK" | "ACK" | "CLEARED">("ALL");
   const [ackTarget, setAckTarget] = React.useState<AlarmRow | null>(null);
   const [ackNoteInput, setAckNoteInput] = React.useState("");

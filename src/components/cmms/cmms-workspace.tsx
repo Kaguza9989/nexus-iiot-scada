@@ -51,6 +51,14 @@ export function CmmsWorkspaceClient({
   const { toast } = useToast();
   const [orders, setOrders] = React.useState(initialOrders);
   const [parts, setParts] = React.useState(initialParts);
+
+  React.useEffect(() => {
+    setOrders(initialOrders);
+  }, [initialOrders]);
+
+  React.useEffect(() => {
+    setParts(initialParts);
+  }, [initialParts]);
   const [activeTab, setActiveTab] = React.useState<"KANBAN" | "INVENTORY">("KANBAN");
   const [modalOpen, setModalOpen] = React.useState(false);
 

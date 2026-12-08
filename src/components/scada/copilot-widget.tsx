@@ -30,6 +30,8 @@ interface UiAction {
   navigateTo?: string;
   wallboardMode?: boolean;
   selectDevice?: string;
+  openDrawer?: "SHIFT_HANDOVER" | "AI_ADVISOR" | "COMMAND_PALETTE" | "CLOSE_ALL";
+  toggleSound?: boolean;
 }
 
 interface ChatMessage {
@@ -271,6 +273,16 @@ export function CopilotWidget({
           if (ui.selectDevice) {
             window.dispatchEvent(
               new CustomEvent("nexus-select-device", { detail: ui.selectDevice })
+            );
+          }
+          if (ui.openDrawer) {
+            window.dispatchEvent(
+              new CustomEvent("nexus-open-drawer", { detail: ui.openDrawer })
+            );
+          }
+          if (ui.toggleSound !== undefined) {
+            window.dispatchEvent(
+              new CustomEvent("nexus-set-sound", { detail: ui.toggleSound })
             );
           }
         }

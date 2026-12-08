@@ -172,6 +172,10 @@ export function PredictiveAnalyticsClient({ initialData }: { initialData: Predic
   const [refreshing, setRefreshing] = React.useState(false);
   const [creatingWo, setCreatingWo] = React.useState(false);
 
+  React.useEffect(() => {
+    setData(initialData);
+  }, [initialData]);
+
   async function handleCreateBearingWorkOrder() {
     setCreatingWo(true);
     try {

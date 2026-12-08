@@ -1,9 +1,17 @@
 import type { SessionPayload } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { QCVN_THRESHOLDS } from "@/lib/utils";
+import { getCurrentShiftInfo, QCVN_THRESHOLDS } from "@/lib/utils";
 import { plantEngine } from "@/server/engine/plant-engine";
-import { mintBlockchainBlock } from "@/server/services/blockchain.service";
-import { appendSignedAuditLog } from "@/server/services/ledger.service";
+import {
+  mintBlockchainBlock,
+  restoreTamperedBlock,
+  simulateTamper,
+  verifyBlockchain,
+} from "@/server/services/blockchain.service";
+import {
+  appendSignedAuditLog,
+  verifyLedgerIntegrity,
+} from "@/server/services/ledger.service";
 
 export interface ExecutedAction {
   tool: string;
@@ -16,6 +24,8 @@ export interface UiAction {
   navigateTo?: string;
   wallboardMode?: boolean;
   selectDevice?: string;
+  openDrawer?: "SHIFT_HANDOVER" | "AI_ADVISOR" | "COMMAND_PALETTE" | "CLOSE_ALL";
+  toggleSound?: boolean;
 }
 
 export interface CopilotReply {
@@ -58,31 +68,18 @@ const ARIA_TOOLS = [
     function: {
       name: "control_device",
       description:
-        "Điều khiển thiết bị Phân khu A: bật/tắt nguồn, đặt tần số biến tần MTR-01 (0-60 Hz), chỉnh độ mở van làm mát VLV-01 (0-100%), hoặc chỉnh tốc độ quạt hút FAN-01 (0-100%). Nếu mở/đóng van làm mát hết công suất thì đặt valvePercent=100 hoặc 0.",
+        "Điều khiển thiết bị Phân khu A: bật/tắt nguồn, đặt tần số biến tần MTR-01 (0-60 Hz), chỉnh độ mở van làm mát VLV-01 (0-100%), hoặc chỉnh tốc độ quạt hút FAN-01 (0-100%). Nếu mở/đóng van hết công suất thì đặt valvePercent=100 hoặc 0.",
       parameters: {
         type: "object",
         properties: {
           deviceCode: {
             type: "string",
             enum: ["MTR-01", "PMP-01", "VLV-01", "FAN-01"],
-            description: "Mã thiết bị cần điều khiển",
           },
-          powerOn: {
-            type: "boolean",
-            description: "Bật (true) hoặc Tắt (false) nguồn thiết bị",
-          },
-          frequencyHz: {
-            type: "number",
-            description: "Tần số biến tần (Hz) từ 0 đến 60 (dành cho MTR-01)",
-          },
-          valvePercent: {
-            type: "number",
-            description: "Độ mở van làm mát (%) từ 0 đến 100 (dành cho VLV-01)",
-          },
-          fanSpeed: {
-            type: "number",
-            description: "Tốc độ quạt (%) từ 0 đến 100 (dành cho FAN-01)",
-          },
+          powerOn: { type: "boolean" },
+          frequencyHz: { type: "number" },
+          valvePercent: { type: "number" },
+          fanSpeed: { type: "number" },
         },
         required: ["deviceCode"],
       },
@@ -97,17 +94,11 @@ const ARIA_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          enabled: {
-            type: "boolean",
-            description: "Bật (true) hoặc Tắt (false) vòng kín PID Auto",
-          },
-          setpointTempC: {
-            type: "number",
-            description: "Nhiệt độ đặt Setpoint (°C) từ 40 đến 85",
-          },
-          kp: { type: "number", description: "Hệ số khuếch đại Kp (0-10)" },
-          ki: { type: "number", description: "Hệ số tích phân Ki (0-3)" },
-          kd: { type: "number", description: "Hệ số vi phân Kd (0-5)" },
+          enabled: { type: "boolean" },
+          setpointTempC: { type: "number" },
+          kp: { type: "number" },
+          ki: { type: "number" },
+          kd: { type: "number" },
         },
         required: ["enabled"],
       },
@@ -118,22 +109,16 @@ const ARIA_TOOLS = [
     function: {
       name: "set_device_loto",
       description:
-        "Khóa hoặc mở khóa an toàn bảo trì LOTO (Lockout/Tagout) cho thiết bị MTR-01, PMP-01, VLV-01 hoặc FAN-01.",
+        "Khóa hoặc mở khóa an toàn bảo trì LOTO cho từng thiết bị (MTR-01, PMP-01, VLV-01, FAN-01) hoặc tất cả cùng lúc (ALL).",
       parameters: {
         type: "object",
         properties: {
           deviceCode: {
             type: "string",
-            enum: ["MTR-01", "PMP-01", "VLV-01", "FAN-01"],
+            enum: ["MTR-01", "PMP-01", "VLV-01", "FAN-01", "ALL"],
           },
-          lotoLocked: {
-            type: "boolean",
-            description: "true để khóa LOTO, false để gỡ khóa LOTO",
-          },
-          reason: {
-            type: "string",
-            description: "Lý do khóa bảo trì",
-          },
+          lotoLocked: { type: "boolean" },
+          reason: { type: "string" },
         },
         required: ["deviceCode", "lotoLocked"],
       },
@@ -148,10 +133,7 @@ const ARIA_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          action: {
-            type: "string",
-            enum: ["TRIGGER", "RESET"],
-          },
+          action: { type: "string", enum: ["TRIGGER", "RESET"] },
         },
         required: ["action"],
       },
@@ -162,7 +144,7 @@ const ARIA_TOOLS = [
     function: {
       name: "trigger_fault_test",
       description:
-        "Chạy kịch bản diễn tập sự cố / kiểm thử khóa liên động FAT/SAT (MOTOR_JAM_OVERHEAT, TOXIC_GAS_LEAK, BEARING_DEGRADATION) hoặc xóa toàn bộ sự cố để phục hồi (CLEAR_FAULTS).",
+        "Chạy kịch bản diễn tập sự cố FAT/SAT (MOTOR_JAM_OVERHEAT, TOXIC_GAS_LEAK, BEARING_DEGRADATION) hoặc xóa toàn bộ sự cố để phục hồi (CLEAR_FAULTS).",
       parameters: {
         type: "object",
         properties: {
@@ -183,16 +165,112 @@ const ARIA_TOOLS = [
   {
     type: "function" as const,
     function: {
+      name: "manage_isa182_alarms",
+      description:
+        "Quản lý, xác nhận (ACK) hoặc xóa xử lý xong (CLEAR) các Cảnh báo ISA-18.2 / Nhật ký cảnh báo ISA trên web. Dùng ngay công cụ này khi người dùng nói xác nhận cảnh báo ISA, clear alarm, xử lý báo động hoặc xem danh sách cảnh báo ISA.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["ACK_ALL", "CLEAR_ALL", "ACK_BY_DEVICE", "CLEAR_BY_DEVICE", "LIST"],
+            description:
+              "ACK_ALL để xác nhận toàn bộ cảnh báo chưa xác nhận; CLEAR_ALL để xóa sạch toàn bộ cảnh báo đang mở (UNACK & ACK -> CLEARED); ACK_BY_DEVICE/CLEAR_BY_DEVICE theo 1 thiết bị; LIST để xem danh sách.",
+          },
+          deviceCode: {
+            type: "string",
+            description: "Mã thiết bị (bắt buộc khi dùng ACK_BY_DEVICE hoặc CLEAR_BY_DEVICE)",
+          },
+          ackNote: {
+            type: "string",
+            description: "Ghi chú xác nhận cảnh báo ISA-18.2",
+          },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "manage_automation_rules",
+      description:
+        "Quản lý Luật Tự động hóa cảnh báo & phản xạ thiết bị tại trang /rules: tạo luật mới (CREATE), bật/tắt toàn bộ (ENABLE_ALL/DISABLE_ALL), bật/tắt hoặc xóa theo tên (TOGGLE_BY_NAME/DELETE_BY_NAME), hoặc liệt kê luật (LIST).",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: [
+              "CREATE",
+              "ENABLE_ALL",
+              "DISABLE_ALL",
+              "TOGGLE_BY_NAME",
+              "DELETE_BY_NAME",
+              "LIST",
+            ],
+          },
+          name: { type: "string", description: "Tên luật" },
+          enabled: { type: "boolean", description: "Dùng với TOGGLE_BY_NAME" },
+          sourceDeviceCode: {
+            type: "string",
+            enum: [
+              "MTR-01",
+              "PMP-01",
+              "VLV-01",
+              "FAN-01",
+              "ENV-COLD",
+              "ENV-GAS",
+              "ENV-PM25",
+              "ENV-WW",
+            ],
+          },
+          metricKey: {
+            type: "string",
+            enum: [
+              "temperatureC",
+              "vibrationMmS",
+              "rpm",
+              "pressureBar",
+              "pm25UgM3",
+              "coPpm",
+              "nh3Ppm",
+              "phLevel",
+            ],
+          },
+          operator: { type: "string", enum: [">", ">=", "<", "<="] },
+          threshold: { type: "number" },
+          targetDeviceCode: {
+            type: "string",
+            enum: ["MTR-01", "PMP-01", "VLV-01", "FAN-01"],
+          },
+          targetAction: {
+            type: "string",
+            enum: [
+              "OPEN_VALVE_100",
+              "STOP_MOTOR",
+              "START_EXHAUST_FAN",
+              "CLOSE_VALVE_0",
+              "TRIGGER_ALARM_ONLY",
+            ],
+          },
+          severity: { type: "string", enum: ["INFO", "WARNING", "CRITICAL"] },
+          cooldownSec: { type: "number" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
       name: "set_ems_tariff",
       description:
         "Chuyển đổi biểu giá điện EVN giữa giờ bình thường (NORMAL) và giờ cao điểm (PEAK).",
       parameters: {
         type: "object",
         properties: {
-          tariffType: {
-            type: "string",
-            enum: ["NORMAL", "PEAK"],
-          },
+          tariffType: { type: "string", enum: ["NORMAL", "PEAK"] },
         },
         required: ["tariffType"],
       },
@@ -207,10 +285,7 @@ const ARIA_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          action: {
-            type: "string",
-            enum: ["START", "ABORT"],
-          },
+          action: { type: "string", enum: ["START", "ABORT"] },
           recipeKey: {
             type: "string",
             enum: [
@@ -218,12 +293,8 @@ const ARIA_TOOLS = [
               "JUICE_UHT_121C",
               "AUTO_CIP_CLEANING",
             ],
-            description: "Bắt buộc khi action=START",
           },
-          volumeLiters: {
-            type: "number",
-            description: "Thể tích mẻ từ 500 đến 10000 Lít",
-          },
+          volumeLiters: { type: "number" },
         },
         required: ["action"],
       },
@@ -232,29 +303,27 @@ const ARIA_TOOLS = [
   {
     type: "function" as const,
     function: {
-      name: "mint_qcvn_block",
+      name: "manage_cmms",
       description:
-        "Ghi nhận các thông số quan trắc nước thải và khí thải QCVN 40 hiện tại thành một Khối bất biến trên Chuỗi khối Blockchain.",
+        "Quản lý Bảo trì Thiết bị CMMS: tạo phiếu bảo trì mới (CREATE_ORDER), cập nhật trạng thái phiếu theo mã ticket hoặc toàn bộ (UPDATE_STATUS / COMPLETE_ALL_OPEN), nhập thêm tồn kho phụ tùng (RESTOCK_PART), hoặc xem danh sách phiếu (LIST_ORDERS).",
       parameters: {
         type: "object",
         properties: {
-          note: {
+          action: {
             type: "string",
-            description: "Ghi chú thêm nếu có",
+            enum: [
+              "CREATE_ORDER",
+              "UPDATE_STATUS",
+              "COMPLETE_ALL_OPEN",
+              "RESTOCK_PART",
+              "LIST_ORDERS",
+            ],
           },
-        },
-      },
-    },
-  },
-  {
-    type: "function" as const,
-    function: {
-      name: "create_cmms_work_order",
-      description:
-        "Tạo phiếu bảo trì CMMS cho thiết bị khi phát hiện rung động, quá nhiệt hoặc cần bảo dưỡng.",
-      parameters: {
-        type: "object",
-        properties: {
+          ticketCode: { type: "string", description: "Mã phiếu như WO-123456" },
+          status: {
+            type: "string",
+            enum: ["PENDING", "IN_PROGRESS", "COMPLETED"],
+          },
           deviceCode: {
             type: "string",
             enum: [
@@ -268,14 +337,119 @@ const ARIA_TOOLS = [
               "ENV-WW",
             ],
           },
-          title: { type: "string", description: "Tiêu đề phiếu bảo trì" },
-          rootCause: { type: "string", description: "Nguyên nhân hoặc hiện tượng" },
+          title: { type: "string" },
+          rootCause: { type: "string" },
           priority: {
             type: "string",
             enum: ["LOW", "MEDIUM", "HIGH", "URGENT"],
           },
+          sku: { type: "string", description: "Mã phụ tùng SKU khi nhập kho" },
+          deltaQty: { type: "number", description: "Số lượng phụ tùng nhập thêm" },
         },
-        required: ["deviceCode", "title", "rootCause"],
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "mint_qcvn_block",
+      description:
+        "CHỈ DÙNG khi người dùng yêu cầu rõ ràng là ghi nhận / đúc Khối Quan trắc Môi trường QCVN 40 lên Chuỗi khối Blockchain. KHÔNG BAO GIỜ dùng cho cảnh báo ISA-18.2.",
+      parameters: {
+        type: "object",
+        properties: {
+          note: { type: "string" },
+        },
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "test_blockchain_integrity",
+      description:
+        "Kiểm định toàn vẹn chuỗi Blockchain (VERIFY), giả lập sửa trộm dữ liệu trên Block mới nhất (TAMPER_LATEST), hoặc khôi phục toàn bộ Block bị sửa trộm (RESTORE_ALL).",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["VERIFY", "TAMPER_LATEST", "RESTORE_ALL"],
+          },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "trigger_vision_event",
+      description:
+        "Ghi nhận / giả lập sự kiện Giám sát Thị giác AI trên CAM-01 (An toàn PPE: PPE_VIOLATION/PPE_COMPLIANT) hoặc CAM-02 (Đóng gói QC: QC_REJECT/QC_PASS).",
+      parameters: {
+        type: "object",
+        properties: {
+          cameraCode: { type: "string", enum: ["CAM-01", "CAM-02"] },
+          eventType: {
+            type: "string",
+            enum: ["PPE_VIOLATION", "PPE_COMPLIANT", "QC_REJECT", "QC_PASS"],
+          },
+          label: { type: "string" },
+        },
+        required: ["cameraCode", "eventType"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "sign_shift_handover",
+      description:
+        "Ký và lưu biên bản Bàn giao Ca trực chính thức vào CSDL & Nhật ký SOE.",
+      parameters: {
+        type: "object",
+        properties: {
+          nextEngineerName: { type: "string", description: "Tên Kỹ sư nhận ca" },
+          handoverNotes: { type: "string", description: "Nội dung ghi chú bàn giao ca" },
+          safetyChecklist: {
+            type: "array",
+            items: { type: "string" },
+          },
+        },
+        required: ["handoverNotes"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "verify_audit_ledger",
+      description:
+        "Kiểm định toàn vẹn chuỗi băm SHA-256 Sổ cái Nhật ký SOE và Dữ liệu Quan trắc Môi trường QCVN 40 (trang /audit).",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "run_what_if_simulation",
+      description:
+        "Chạy mô phỏng dự báo What-If Sandbox 60 chu kỳ với tải sản xuất, nhiệt độ môi trường, bật/tắt PID và biểu giá điện để đánh giá đỉnh nhiệt & chi phí.",
+      parameters: {
+        type: "object",
+        properties: {
+          productionLoadPct: { type: "number" },
+          ambientTempC: { type: "number" },
+          usePidAuto: { type: "boolean" },
+          tariffType: { type: "string", enum: ["NORMAL", "PEAK"] },
+          valveOverridePct: { type: "number" },
+        },
+        required: ["productionLoadPct", "ambientTempC"],
       },
     },
   },
@@ -284,7 +458,7 @@ const ARIA_TOOLS = [
     function: {
       name: "control_ui",
       description:
-        "Điều hướng giao diện web sang phân hệ khác, bật/tắt chế độ trình chiếu Wallboard, hoặc mở ngăn điều khiển chi tiết của một thiết bị.",
+        "Điều hướng chuyển trang trên web, bật/tắt Wallboard toàn màn hình, mở ngăn chi tiết thiết bị, mở/đóng hộp thoại Bàn giao Ca / Chẩn đoán / Tìm lệnh Ctrl+K, hoặc bật/tắt âm thanh còi cảnh báo.",
       parameters: {
         type: "object",
         properties: {
@@ -303,10 +477,7 @@ const ARIA_TOOLS = [
               "/hardware",
             ],
           },
-          wallboardMode: {
-            type: "boolean",
-            description: "true để bật chế độ Wallboard, false để thoát",
-          },
+          wallboardMode: { type: "boolean" },
           selectDevice: {
             type: "string",
             enum: [
@@ -320,6 +491,11 @@ const ARIA_TOOLS = [
               "ENV-WW",
             ],
           },
+          openDrawer: {
+            type: "string",
+            enum: ["SHIFT_HANDOVER", "AI_ADVISOR", "COMMAND_PALETTE", "CLOSE_ALL"],
+          },
+          toggleSound: { type: "boolean" },
         },
       },
     },
@@ -414,6 +590,32 @@ function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
 
+function isReadOnlyAriaCall(
+  toolName: string,
+  args: Record<string, unknown>
+): boolean {
+  if (
+    toolName === "control_ui" ||
+    toolName === "verify_audit_ledger" ||
+    toolName === "run_what_if_simulation"
+  ) {
+    return true;
+  }
+  if (toolName === "manage_isa182_alarms" && args.action === "LIST") {
+    return true;
+  }
+  if (toolName === "manage_automation_rules" && args.action === "LIST") {
+    return true;
+  }
+  if (toolName === "manage_cmms" && args.action === "LIST_ORDERS") {
+    return true;
+  }
+  if (toolName === "test_blockchain_integrity" && args.action === "VERIFY") {
+    return true;
+  }
+  return false;
+}
+
 async function executeAriaTool(
   call: OpenAiToolCall,
   actor: SessionPayload | undefined,
@@ -446,14 +648,23 @@ async function executeAriaTool(
       uiAction.selectDevice = args.selectDevice;
       parts.push(`Mở thiết bị ${args.selectDevice}`);
     }
+    if (
+      args.openDrawer === "SHIFT_HANDOVER" ||
+      args.openDrawer === "AI_ADVISOR" ||
+      args.openDrawer === "COMMAND_PALETTE" ||
+      args.openDrawer === "CLOSE_ALL"
+    ) {
+      uiAction.openDrawer = args.openDrawer;
+      parts.push(`Hộp thoại: ${args.openDrawer}`);
+    }
+    if (typeof args.toggleSound === "boolean") {
+      uiAction.toggleSound = args.toggleSound;
+      parts.push(args.toggleSound ? "Bật còi cảnh báo" : "Tắt còi cảnh báo");
+    }
+
     const detail = parts.join(" • ") || "Cập nhật giao diện";
     return {
-      action: {
-        tool: toolName,
-        label: detail,
-        ok: true,
-        detail,
-      },
+      action: { tool: toolName, label: detail, ok: true, detail },
       uiAction,
       rawResult: { ok: true, uiAction },
     };
@@ -463,7 +674,7 @@ async function executeAriaTool(
     actor &&
     (actor.role === "PLANT_DIRECTOR" || actor.role === "CONTROL_ENGINEER");
 
-  if (!actor || !canOperate) {
+  if (!isReadOnlyAriaCall(toolName, args) && (!actor || !canOperate)) {
     const errorMsg =
       "Tài khoản hiện tại không có quyền phát lệnh điều khiển OT/nghiệp vụ (yêu cầu Giám đốc hoặc Kỹ sư SCADA).";
     return {
@@ -509,7 +720,7 @@ async function executeAriaTool(
               ki: snapBefore.pid.ki,
               kd: snapBefore.pid.kd,
             },
-            actor,
+            actor!,
             ipAddress
           );
           pidAutoDisabled = true;
@@ -523,7 +734,7 @@ async function executeAriaTool(
             ...(valvePercent !== undefined ? { valvePercent } : {}),
             ...(fanSpeed !== undefined ? { fanSpeed } : {}),
           },
-          actor,
+          actor!,
           ipAddress
         );
 
@@ -564,7 +775,7 @@ async function executeAriaTool(
 
         const pidState = await plantEngine.updatePidConfig(
           { enabled, setpointTempC, kp, ki, kd },
-          actor,
+          actor!,
           ipAddress
         );
         const detail = `PID ${pidState.enabled ? "BẬT" : "TẮT"} • SP=${pidState.setpointTempC}°C`;
@@ -575,27 +786,27 @@ async function executeAriaTool(
       }
 
       case "set_device_loto": {
-        const deviceCode = String(args.deviceCode || "");
+        const target = String(args.deviceCode || "");
         const lotoLocked = Boolean(args.lotoLocked);
-        const reason =
-          typeof args.reason === "string" ? args.reason : undefined;
-        await plantEngine.setDeviceLoto(
-          deviceCode,
-          lotoLocked,
-          reason,
-          actor,
-          ipAddress
-        );
-        const detail = `${lotoLocked ? "Khóa LOTO" : "Gỡ LOTO"} ${deviceCode}`;
+        const reason = typeof args.reason === "string" ? args.reason : undefined;
+        const codes =
+          target === "ALL"
+            ? ["MTR-01", "PMP-01", "VLV-01", "FAN-01"]
+            : [target];
+
+        for (const code of codes) {
+          await plantEngine.setDeviceLoto(code, lotoLocked, reason, actor!, ipAddress);
+        }
+        const detail = `${lotoLocked ? "Khóa LOTO" : "Gỡ LOTO"} ${codes.join(", ")}`;
         return {
           action: { tool: toolName, label: detail, ok: true, detail },
-          rawResult: { ok: true, deviceCode, lotoLocked },
+          rawResult: { ok: true, devices: codes, lotoLocked },
         };
       }
 
       case "trigger_estop": {
         const action = args.action === "RESET" ? "RESET" : "TRIGGER";
-        const snap = await plantEngine.handleEStop(action, actor, ipAddress);
+        const snap = await plantEngine.handleEStop(action, actor!, ipAddress);
         const detail =
           action === "TRIGGER"
             ? "Đã kích hoạt Dừng Khẩn Cấp E-STOP toàn Phân khu A"
@@ -612,7 +823,7 @@ async function executeAriaTool(
           | "TOXIC_GAS_LEAK"
           | "BEARING_DEGRADATION"
           | "CLEAR_FAULTS";
-        const res = await plantEngine.injectFault(faultType, actor, ipAddress);
+        const res = await plantEngine.injectFault(faultType, actor!, ipAddress);
         const detail =
           faultType === "CLEAR_FAULTS"
             ? "Đã xóa sự cố & khôi phục vận hành bình thường"
@@ -623,11 +834,187 @@ async function executeAriaTool(
         };
       }
 
+      case "manage_isa182_alarms": {
+        const action = String(args.action || "LIST");
+        if (action === "LIST") {
+          const alarms = await prisma.alarmEvent.findMany({
+            where: { status: { in: ["UNACK", "ACK"] } },
+            orderBy: { createdAt: "desc" },
+            take: 30,
+          });
+          const detail = `Đang có ${alarms.length} cảnh báo ISA-18.2 chưa đóng`;
+          return {
+            action: { tool: toolName, label: detail, ok: true, detail },
+            rawResult: { ok: true, count: alarms.length, alarms },
+          };
+        }
+
+        const now = new Date();
+        const note =
+          (typeof args.ackNote === "string" && args.ackNote.trim()) ||
+          "Đã xác nhận & xử lý tự động qua Trợ lý Kỹ thuật ARIA";
+        const byDevice =
+          (action === "ACK_BY_DEVICE" || action === "CLEAR_BY_DEVICE") &&
+          typeof args.deviceCode === "string" &&
+          args.deviceCode.trim()
+            ? args.deviceCode.trim()
+            : undefined;
+
+        const isClear = action === "CLEAR_ALL" || action === "CLEAR_BY_DEVICE";
+        const targetStatuses = isClear ? ["UNACK", "ACK"] : ["UNACK"];
+
+        const result = await prisma.alarmEvent.updateMany({
+          where: {
+            status: { in: targetStatuses },
+            ...(byDevice ? { deviceCode: byDevice } : {}),
+          },
+          data: {
+            status: isClear ? "CLEARED" : "ACK",
+            acknowledgedBy: `${actor!.fullName} (${actor!.email})`,
+            acknowledgedAt: now,
+            ackNote: note,
+            ...(isClear ? { resolvedAt: now } : {}),
+          },
+        });
+
+        await appendSignedAuditLog({
+          actorId: actor!.userId,
+          actorEmail: actor!.email,
+          actorRole: actor!.role,
+          action: isClear ? "ISA182_ALARM_BULK_CLEAR" : "ISA182_ALARM_BULK_ACK",
+          targetDeviceCode: byDevice || "ALL_ALARMS",
+          newStateJson: JSON.stringify({
+            action,
+            updatedCount: result.count,
+            ackNote: note,
+          }),
+          source: "OPERATOR_HMI",
+          ipAddress,
+          severity: "INFO",
+        });
+
+        await plantEngine.reloadAlarms();
+        const detail = `${isClear ? "Đã đóng (CLEARED)" : "Đã xác nhận (ACK)"} ${result.count} cảnh báo ISA-18.2${byDevice ? ` (${byDevice})` : ""}`;
+        return {
+          action: { tool: toolName, label: detail, ok: true, detail },
+          rawResult: { ok: true, action, updatedCount: result.count },
+        };
+      }
+
+      case "manage_automation_rules": {
+        const action = String(args.action || "LIST");
+        if (action === "LIST") {
+          const rules = await prisma.automationRule.findMany({
+            orderBy: { createdAt: "desc" },
+          });
+          return {
+            action: {
+              tool: toolName,
+              label: `Danh sách ${rules.length} luật tự động`,
+              ok: true,
+              detail: `Hiện có ${rules.length} luật tự động hóa.`,
+            },
+            rawResult: { ok: true, rules },
+          };
+        }
+
+        if (action === "ENABLE_ALL" || action === "DISABLE_ALL") {
+          const enabled = action === "ENABLE_ALL";
+          const res = await prisma.automationRule.updateMany({
+            data: { enabled },
+          });
+          await plantEngine.reloadRules();
+          const detail = `${enabled ? "Đã bật" : "Đã tắt"} toàn bộ ${res.count} luật tự động`;
+          return {
+            action: { tool: toolName, label: detail, ok: true, detail },
+            rawResult: { ok: true, updatedCount: res.count, enabled },
+          };
+        }
+
+        if (action === "CREATE") {
+          const rule = await prisma.automationRule.create({
+            data: {
+              name: String(args.name || `Luật ARIA (${args.sourceDeviceCode || "MTR-01"})`),
+              description: "Tạo tự động bởi Trợ lý Kỹ thuật ARIA",
+              sourceDeviceCode: String(args.sourceDeviceCode || "MTR-01"),
+              metricKey: String(args.metricKey || "temperatureC"),
+              operator: String(args.operator || ">"),
+              threshold: typeof args.threshold === "number" ? args.threshold : 85,
+              targetDeviceCode: String(args.targetDeviceCode || "VLV-01"),
+              targetAction: String(args.targetAction || "OPEN_VALVE_100"),
+              severity: String(args.severity || "CRITICAL"),
+              cooldownSec:
+                typeof args.cooldownSec === "number"
+                  ? clamp(Math.round(args.cooldownSec), 3, 300)
+                  : 15,
+              createdById: actor!.userId,
+            },
+          });
+          await appendSignedAuditLog({
+            actorId: actor!.userId,
+            actorEmail: actor!.email,
+            actorRole: actor!.role,
+            action: "AUTOMATION_RULE_CREATED",
+            targetDeviceCode: rule.sourceDeviceCode,
+            newStateJson: JSON.stringify(rule),
+            source: "OPERATOR_HMI",
+            ipAddress,
+            severity: "INFO",
+          });
+          await plantEngine.reloadRules();
+          const detail = `Tạo luật "${rule.name}" (${rule.sourceDeviceCode} ${rule.operator} ${rule.threshold} -> ${rule.targetAction})`;
+          return {
+            action: { tool: toolName, label: detail, ok: true, detail },
+            rawResult: { ok: true, rule },
+          };
+        }
+
+        const ruleName = String(args.name || "").trim();
+        const found = await prisma.automationRule.findFirst({
+          where: ruleName ? { name: { contains: ruleName } } : {},
+          orderBy: { createdAt: "desc" },
+        });
+        if (!found) {
+          return {
+            action: {
+              tool: toolName,
+              label: "Không tìm thấy luật phù hợp",
+              ok: false,
+              detail: `Không tìm thấy luật khớp "${ruleName}".`,
+            },
+            rawResult: { ok: false, error: "Rule not found" },
+          };
+        }
+
+        if (action === "DELETE_BY_NAME") {
+          await prisma.automationRule.delete({ where: { id: found.id } });
+          await plantEngine.reloadRules();
+          const detail = `Đã xóa luật "${found.name}"`;
+          return {
+            action: { tool: toolName, label: detail, ok: true, detail },
+            rawResult: { ok: true, deletedId: found.id },
+          };
+        }
+
+        const nextEnabled =
+          typeof args.enabled === "boolean" ? args.enabled : !found.enabled;
+        await prisma.automationRule.update({
+          where: { id: found.id },
+          data: { enabled: nextEnabled },
+        });
+        await plantEngine.reloadRules();
+        const detail = `${nextEnabled ? "Đã bật" : "Đã tắt"} luật "${found.name}"`;
+        return {
+          action: { tool: toolName, label: detail, ok: true, detail },
+          rawResult: { ok: true, id: found.id, enabled: nextEnabled },
+        };
+      }
+
       case "set_ems_tariff": {
         const tariffType = args.tariffType === "PEAK" ? "PEAK" : "NORMAL";
         const energy = await plantEngine.setTariffType(
           tariffType,
-          actor,
+          actor!,
           ipAddress
         );
         const detail =
@@ -643,7 +1030,7 @@ async function executeAriaTool(
       case "manage_mes_batch": {
         const action = args.action === "ABORT" ? "ABORT" : "START";
         if (action === "ABORT") {
-          const aborted = await plantEngine.abortActiveBatch(actor, ipAddress);
+          const aborted = await plantEngine.abortActiveBatch(actor!, ipAddress);
           const detail = aborted
             ? `Đã hủy mẻ ${aborted.batchCode}`
             : "Hiện không có mẻ sản xuất đang chạy";
@@ -666,13 +1053,163 @@ async function executeAriaTool(
         const activeBatch = await plantEngine.startBatchRecipe(
           recipeKey,
           volumeLiters,
-          actor,
+          actor!,
           ipAddress
         );
         const detail = `Khởi chạy mẻ ${activeBatch.lotNumber} (${activeBatch.volumeLiters}L)`;
         return {
           action: { tool: toolName, label: detail, ok: true, detail },
           rawResult: { ok: true, activeBatch },
+        };
+      }
+
+      case "manage_cmms": {
+        const action = String(args.action || "LIST_ORDERS");
+        if (action === "LIST_ORDERS") {
+          const [orders, parts] = await Promise.all([
+            prisma.workOrder.findMany({ orderBy: { createdAt: "desc" }, take: 20 }),
+            prisma.sparePart.findMany({ orderBy: { stockQty: "asc" } }),
+          ]);
+          return {
+            action: {
+              tool: toolName,
+              label: `${orders.length} phiếu CMMS • ${parts.length} mã vật tư`,
+              ok: true,
+              detail: "Đã truy xuất danh sách bảo trì CMMS.",
+            },
+            rawResult: { ok: true, orders, parts },
+          };
+        }
+
+        if (action === "CREATE_ORDER") {
+          const deviceCode = String(args.deviceCode || "MTR-01");
+          const title = String(args.title || `Kiểm tra bảo trì ${deviceCode}`).slice(0, 160);
+          const rootCause = String(
+            args.rootCause || "Tạo lệnh bảo trì từ trợ lý ARIA"
+          ).slice(0, 500);
+          const priority = ["LOW", "MEDIUM", "HIGH", "URGENT"].includes(
+            String(args.priority)
+          )
+            ? String(args.priority)
+            : "HIGH";
+          const ticketCode = `WO-${Date.now().toString().slice(-6)}`;
+
+          const workOrder = await prisma.workOrder.create({
+            data: {
+              ticketCode,
+              deviceCode,
+              title,
+              rootCause,
+              spareParts: "Kiểm tra & cân chỉnh cơ điện",
+              priority,
+              status: "PENDING",
+              assigneeName: "KTV. Phạm Minh Tuấn",
+              createdByEmail: actor!.email,
+              source: "PREDICTIVE_AI",
+            },
+          });
+
+          await appendSignedAuditLog({
+            actorId: actor!.userId,
+            actorEmail: actor!.email,
+            actorRole: actor!.role,
+            action: "CREATE_WORK_ORDER",
+            targetDeviceCode: deviceCode,
+            newStateJson: JSON.stringify({
+              ticketCode,
+              title,
+              priority,
+              source: "ARIA_ASSISTANT",
+            }),
+            source: "OPERATOR_HMI",
+            ipAddress,
+            severity: priority === "URGENT" ? "WARN" : "INFO",
+          });
+
+          const detail = `Tạo phiếu ${workOrder.ticketCode} (${deviceCode})`;
+          return {
+            action: { tool: toolName, label: detail, ok: true, detail },
+            rawResult: { ok: true, workOrder },
+          };
+        }
+
+        if (action === "COMPLETE_ALL_OPEN") {
+          const openOrders = await prisma.workOrder.findMany({
+            where: { status: { in: ["PENDING", "IN_PROGRESS"] } },
+          });
+          await prisma.workOrder.updateMany({
+            where: { status: { in: ["PENDING", "IN_PROGRESS"] } },
+            data: { status: "COMPLETED", completedAt: new Date() },
+          });
+          const detail = `Đã hoàn tất ${openOrders.length} phiếu bảo trì đang mở`;
+          return {
+            action: { tool: toolName, label: detail, ok: true, detail },
+            rawResult: { ok: true, completedCount: openOrders.length },
+          };
+        }
+
+        if (action === "UPDATE_STATUS") {
+          const nextStatus = ["PENDING", "IN_PROGRESS", "COMPLETED"].includes(
+            String(args.status)
+          )
+            ? String(args.status)
+            : "COMPLETED";
+          const existing = await prisma.workOrder.findFirst({
+            where: args.ticketCode
+              ? { ticketCode: String(args.ticketCode).trim() }
+              : { status: { in: ["PENDING", "IN_PROGRESS"] } },
+            orderBy: { createdAt: "desc" },
+          });
+          if (!existing) {
+            return {
+              action: {
+                tool: toolName,
+                label: "Không có phiếu bảo trì phù hợp",
+                ok: false,
+                detail: "Không tìm thấy phiếu bảo trì để cập nhật.",
+              },
+              rawResult: { ok: false, error: "WorkOrder not found" },
+            };
+          }
+          const updated = await prisma.workOrder.update({
+            where: { id: existing.id },
+            data: {
+              status: nextStatus,
+              ...(nextStatus === "COMPLETED" ? { completedAt: new Date() } : {}),
+            },
+          });
+          const detail = `Phiếu ${updated.ticketCode} -> ${nextStatus}`;
+          return {
+            action: { tool: toolName, label: detail, ok: true, detail },
+            rawResult: { ok: true, workOrder: updated },
+          };
+        }
+
+        const sku = String(args.sku || "").trim();
+        const deltaQty = clamp(Math.round(Number(args.deltaQty || 5)), 1, 500);
+        const part = await prisma.sparePart.findFirst({
+          where: sku ? { sku } : {},
+          orderBy: { stockQty: "asc" },
+        });
+        if (!part) {
+          return {
+            action: {
+              tool: toolName,
+              label: "Không tìm thấy mã phụ tùng",
+              ok: false,
+              detail: `Không tìm thấy phụ tùng ${sku || "phù hợp"}.`,
+            },
+            rawResult: { ok: false, error: "Part not found" },
+          };
+        }
+        const updatedPart = await prisma.sparePart.update({
+          where: { id: part.id },
+          data: { stockQty: { increment: deltaQty } },
+        });
+        const detail = `Nhập kho +${deltaQty} ${updatedPart.unit} ${updatedPart.sku} (Tồn: ${updatedPart.stockQty})`;
+        return {
+          action: { tool: toolName, label: detail, ok: true, detail },
+          rawResult: { ok: true, part: updatedPart },
         };
       }
 
@@ -722,58 +1259,207 @@ async function executeAriaTool(
         };
       }
 
-      case "create_cmms_work_order": {
-        const deviceCode = String(args.deviceCode || "MTR-01");
-        const title = String(args.title || `Kiểm tra bảo trì ${deviceCode}`).slice(
-          0,
-          160
-        );
-        const rootCause = String(
-          args.rootCause || "Tạo lệnh bảo trì từ trợ lý ARIA"
-        ).slice(0, 500);
-        const priority = ["LOW", "MEDIUM", "HIGH", "URGENT"].includes(
-          String(args.priority)
-        )
-          ? String(args.priority)
-          : "HIGH";
-        const ticketCode = `WO-${Date.now().toString().slice(-6)}`;
+      case "test_blockchain_integrity": {
+        const action = String(args.action || "VERIFY");
+        const current = await verifyBlockchain();
+        if (action === "VERIFY") {
+          const detail = current.valid
+            ? `Chuỗi khối hợp lệ (${current.validBlocks}/${current.totalBlocks} Block)`
+            : `Phát hiện sai lệch tại Block #${current.tamperedBlockNumber}`;
+          return {
+            action: { tool: toolName, label: detail, ok: current.valid, detail },
+            rawResult: { ok: true, chain: current },
+          };
+        }
 
-        const workOrder = await prisma.workOrder.create({
+        if (action === "TAMPER_LATEST") {
+          const target = current.blocks.find((b) => b.blockNumber > 0);
+          if (!target) {
+            return {
+              action: {
+                tool: toolName,
+                label: "Chưa có Block dữ liệu",
+                ok: false,
+                detail: "Không có Block > 0 để giả lập.",
+              },
+              rawResult: { ok: false, error: "No block > 0" },
+            };
+          }
+          const res = await simulateTamper(target.id);
+          const detail = `Đã giả lập sửa trộm Block #${target.blockNumber} — Chuỗi báo sai lệch`;
+          return {
+            action: { tool: toolName, label: detail, ok: true, detail },
+            rawResult: { ok: true, valid: res.valid, tamperedBlockNumber: res.tamperedBlockNumber },
+          };
+        }
+
+        const tampered = current.blocks.filter((b) => !b.isIntact);
+        for (const blk of tampered) {
+          await restoreTamperedBlock(blk.id);
+        }
+        const restored = await verifyBlockchain();
+        const detail = `Đã khôi phục ${tampered.length} Block — Chuỗi khối toàn vẹn (${restored.validBlocks}/${restored.totalBlocks})`;
+        return {
+          action: { tool: toolName, label: detail, ok: restored.valid, detail },
+          rawResult: { ok: true, valid: restored.valid, restoredCount: tampered.length },
+        };
+      }
+
+      case "trigger_vision_event": {
+        const cameraCode = args.cameraCode === "CAM-02" ? "CAM-02" : "CAM-01";
+        const eventType = String(
+          args.eventType || (cameraCode === "CAM-01" ? "PPE_VIOLATION" : "QC_REJECT")
+        );
+        const isAlert = eventType === "PPE_VIOLATION" || eventType === "QC_REJECT";
+        const defaultLabel =
+          eventType === "PPE_VIOLATION"
+            ? "Phát hiện công nhân thiếu mũ bảo hộ trong vùng Bồn áp suất"
+            : eventType === "PPE_COMPLIANT"
+            ? "Công nhân trang bị đầy đủ Mũ bảo hộ & Áo phản quang chuẩn PPE"
+            : eventType === "QC_REJECT"
+            ? "Phát hiện chai đóng nắp lệch / móp thân trên băng chuyền"
+            : "100% chai thành phẩm đóng nắp chuẩn & thẳng hàng";
+
+        const label =
+          (typeof args.label === "string" && args.label.trim()) || defaultLabel;
+        const actionTaken = isAlert
+          ? cameraCode === "CAM-01"
+            ? "Cảnh báo HSE tại chỗ & khóa cảnh báo vùng LOTO"
+            : "Kích hoạt tay gạt khí nén loại bỏ chai lỗi"
+          : "Đạt chuẩn kiểm định Thị giác AI — Tiếp tục vận hành";
+
+        const event = await prisma.visionEvent.create({
           data: {
-            ticketCode,
-            deviceCode,
-            title,
-            rootCause,
-            spareParts: "Kiểm tra & cân chỉnh cơ điện",
-            priority,
-            status: "PENDING",
-            assigneeName: "KTV. Phạm Minh Tuấn",
-            createdByEmail: actor.email,
-            source: "PREDICTIVE_AI",
+            cameraCode,
+            cameraName:
+              cameraCode === "CAM-01"
+                ? "CAM-01 (An toàn Lao động PPE & LOTO)"
+                : "CAM-02 (Kiểm định Chất lượng Đóng gói QC)",
+            eventType,
+            label,
+            confidence: isAlert ? 96.4 : 98.7,
+            actionTaken,
+            severity: isAlert ? "WARN" : "INFO",
+          },
+        });
+        await appendSignedAuditLog({
+          actorId: actor!.userId,
+          actorEmail: actor!.email,
+          actorRole: actor!.role,
+          action: `AI_VISION_${eventType}`,
+          targetDeviceCode: cameraCode,
+          newStateJson: JSON.stringify({ label, actionTaken }),
+          source: "AI_VISION_EDGE",
+          ipAddress,
+          severity: isAlert ? "WARN" : "INFO",
+        });
+
+        const detail = `${cameraCode}: ${eventType}`;
+        return {
+          action: { tool: toolName, label: detail, ok: true, detail },
+          rawResult: { ok: true, event },
+        };
+      }
+
+      case "sign_shift_handover": {
+        const snap = plantEngine.getSnapshot();
+        const currentShift = getCurrentShiftInfo();
+        const eightHoursAgo = new Date(Date.now() - 8 * 3600 * 1000);
+        const batchesCompleted = await prisma.batchOrder.count({
+          where: {
+            status: "COMPLETED",
+            completedAt: { gte: eightHoursAgo },
+          },
+        });
+        const lotoDevicesCount = snap.devices.filter((d) => d.lotoLocked).length;
+        const nextEngineerName =
+          (typeof args.nextEngineerName === "string" &&
+            args.nextEngineerName.trim()) ||
+          "Kỹ sư trực ca kế tiếp";
+        const handoverNotes =
+          (typeof args.handoverNotes === "string" && args.handoverNotes.trim()) ||
+          "Hệ thống vận hành ổn định, bàn giao đầy đủ thông số ca trực.";
+        const safetyChecklist = Array.isArray(args.safetyChecklist)
+          ? args.safetyChecklist.map(String)
+          : ["Kiểm tra E-STOP sẵn sàng", "Kiểm tra áp suất & nhiệt độ ổn định"];
+
+        const handover = await prisma.shiftHandover.create({
+          data: {
+            shiftCode: currentShift.shiftCode,
+            shiftName: currentShift.shiftName,
+            supervisorEmail: actor!.email,
+            supervisorName: actor!.fullName,
+            nextEngineerName,
+            totalKwh: snap.energy.cumulativeKwh,
+            batchesCompleted,
+            activeAlarmsCount: snap.activeAlarms.length,
+            lotoDevicesCount,
+            handoverNotes,
+            safetyChecklist: JSON.stringify(safetyChecklist),
           },
         });
 
         await appendSignedAuditLog({
-          actorId: actor.userId,
-          actorEmail: actor.email,
-          actorRole: actor.role,
-          action: "CREATE_WORK_ORDER",
-          targetDeviceCode: deviceCode,
+          actorId: actor!.userId,
+          actorEmail: actor!.email,
+          actorRole: actor!.role,
+          action: "SHIFT_HANDOVER_SIGNED",
+          targetDeviceCode: currentShift.shiftCode,
           newStateJson: JSON.stringify({
-            ticketCode,
-            title,
-            priority,
-            source: "ARIA_ASSISTANT",
+            shiftName: currentShift.shiftName,
+            nextEngineerName,
+            totalKwh: handover.totalKwh,
           }),
           source: "OPERATOR_HMI",
           ipAddress,
-          severity: priority === "URGENT" ? "WARN" : "INFO",
+          severity: "INFO",
         });
 
-        const detail = `Tạo phiếu ${workOrder.ticketCode} (${deviceCode})`;
+        const detail = `Đã ký Bàn giao ${currentShift.shiftName} -> ${nextEngineerName}`;
         return {
           action: { tool: toolName, label: detail, ok: true, detail },
-          rawResult: { ok: true, workOrder },
+          rawResult: { ok: true, handover },
+        };
+      }
+
+      case "verify_audit_ledger": {
+        const report = await verifyLedgerIntegrity();
+        const detail = report.valid
+          ? `Sổ cái SHA-256 toàn vẹn (${report.envChain.validCount}/${report.envChain.total} QCVN, ${report.auditChain.validCount}/${report.auditChain.total} Audit)`
+          : "Phát hiện sai lệch trong chuỗi băm Sổ cái SHA-256";
+        return {
+          action: { tool: toolName, label: detail, ok: report.valid, detail },
+          rawResult: { ok: true, report },
+        };
+      }
+
+      case "run_what_if_simulation": {
+        const sim = await plantEngine.runWhatIfSimulation({
+          productionLoadPct: clamp(
+            Number(args.productionLoadPct ?? 115),
+            50,
+            150
+          ),
+          ambientTempC: clamp(Number(args.ambientTempC ?? 36), 15, 50),
+          usePidAuto:
+            typeof args.usePidAuto === "boolean" ? args.usePidAuto : true,
+          tariffType: args.tariffType === "PEAK" ? "PEAK" : "NORMAL",
+          ...(typeof args.valveOverridePct === "number"
+            ? { valveOverridePct: clamp(args.valveOverridePct, 0, 100) }
+            : {}),
+        });
+        const detail = `Mô phỏng What-If: Đỉnh nhiệt ${sim.peakMotorTempC}°C • Chi phí phát sinh ${sim.additionalCostVnd.toLocaleString("vi-VN")} đ`;
+        return {
+          action: { tool: toolName, label: detail, ok: true, detail },
+          rawResult: {
+            ok: true,
+            peakMotorTempC: sim.peakMotorTempC,
+            interlockRiskPct: sim.interlockRiskPct,
+            wouldTripInterlock: sim.wouldTripInterlock,
+            additionalEnergyKwh: sim.additionalEnergyKwh,
+            additionalCostVnd: sim.additionalCostVnd,
+            recommendations: sim.recommendations,
+          },
         };
       }
 
@@ -808,9 +1494,22 @@ async function executeAriaTool(
 async function buildLivePlantContext(): Promise<string> {
   await plantEngine.ensureInitialized();
   const snap = plantEngine.getSnapshot();
-  const [blockCount, latestVision] = await Promise.all([
+  const [
+    blockCount,
+    latestVision,
+    unackedAlarmsCount,
+    openWorkOrdersCount,
+    rulesCount,
+    lowStockPartsCount,
+  ] = await Promise.all([
     prisma.blockchainBlock.count(),
     prisma.visionEvent.findMany({ orderBy: { createdAt: "desc" }, take: 3 }),
+    prisma.alarmEvent.count({ where: { status: "UNACK" } }),
+    prisma.workOrder.count({
+      where: { status: { in: ["PENDING", "IN_PROGRESS"] } },
+    }),
+    prisma.automationRule.count({ where: { enabled: true } }),
+    prisma.sparePart.count({ where: { stockQty: { lte: 3 } } }),
   ]);
 
   const motor = snap.devices.find((d) => d.deviceCode === "MTR-01");
@@ -857,10 +1556,22 @@ async function buildLivePlantContext(): Promise<string> {
     gas: { coPpm: gas?.metrics.coPpm, nh3Ppm: gas?.metrics.nh3Ppm },
     wastewaterPh: ww?.metrics.phLevel,
     energy: snap.energy,
-    activeAlarmsCount: snap.activeAlarms.length,
+    unackedAlarmsCount,
+    activeAlarmsSummary: snap.activeAlarms.slice(0, 8).map((a) => ({
+      id: a.id,
+      deviceCode: a.deviceCode,
+      severity: a.severity,
+      status: a.status,
+      message: a.message,
+    })),
+    activeRulesCount: rulesCount,
+    openWorkOrdersCount,
+    lowStockPartsCount,
     activeBatch: snap.activeBatch?.lotNumber || null,
     blockchainBlocks: blockCount,
-    recentVisionEvents: latestVision.map((v) => `${v.cameraCode}: ${v.label} (${v.confidence}%)`),
+    recentVisionEvents: latestVision.map(
+      (v) => `${v.cameraCode}: ${v.label} (${v.confidence}%)`
+    ),
   });
 }
 
@@ -876,14 +1587,13 @@ function buildLocalVietnameseResponse(question: string, ctxJson: string): string
     gas: { coPpm?: number; nh3Ppm?: number };
     wastewaterPh?: number;
     energy: { totalKw: number; cumulativeKwh: number; powerFactor: number; tariffType: string; estimatedCostVnd: number; co2EmissionsKg: number };
-    activeAlarmsCount: number;
+    unackedAlarmsCount: number;
     activeBatch: string | null;
     blockchainBlocks: number;
   };
 
   const q = question.toLowerCase().trim();
 
-  // Nhóm 1: Giao tiếp thông thường
   if (
     /^(xin\s*)?(chào|hello|hi|hey|alo)\b/.test(q) ||
     q.includes("bạn là ai") ||
@@ -894,10 +1604,9 @@ function buildLocalVietnameseResponse(question: string, ctxJson: string): string
     if (q.includes("cảm ơn")) {
       return "Rất vui được hỗ trợ Kỹ sư! Nếu cần điều khiển thiết bị hoặc kiểm tra thông số nhà máy VSIP-02, bạn cứ nhắn tôi nhé.";
     }
-    return "Chào bạn! Tôi là **ARIA** — Trợ lý Kỹ thuật của hệ thống **NEXUS SCADA** tại Nhà máy Thực phẩm & Đồ uống **VSIP-02**. Tôi có thể vừa phân tích cảm biến thời gian thực vừa thực hiện trực tiếp các lệnh chỉnh biến tần, van làm mát, PID, LOTO, E-STOP, mẻ sản xuất MES, biểu giá EVN và Blockchain cho bạn.";
+    return "Chào bạn! Tôi là **ARIA** — Trợ lý Kỹ thuật của hệ thống **NEXUS SCADA** tại Nhà máy Thực phẩm & Đồ uống **VSIP-02**. Tôi có thể trực tiếp điều khiển toàn bộ web từ máy móc OT, PID, LOTO, cảnh báo ISA-18.2, luật tự động, bảo trì CMMS, bàn giao ca, MES, EVN đến Blockchain & giao diện.";
   }
 
-  // Nhóm 2: Chủ đề liên quan Nhà máy VSIP-02 & hệ thống NEXUS SCADA
   const domainKeywords = [
     "nhiệt",
     "mtr",
@@ -930,6 +1639,9 @@ function buildLocalVietnameseResponse(question: string, ctxJson: string): string
     "nh3",
     "cảnh báo",
     "alarm",
+    "isa",
+    "luật",
+    "rule",
     "blockchain",
     "khối",
     "qr",
@@ -943,6 +1655,9 @@ function buildLocalVietnameseResponse(question: string, ctxJson: string): string
     "cmms",
     "bảo trì",
     "phụ tùng",
+    "phiếu",
+    "bàn giao",
+    "ca trực",
     "uns",
     "edge",
     "esp32",
@@ -966,7 +1681,7 @@ function buildLocalVietnameseResponse(question: string, ctxJson: string): string
 
   const isPlantRelated = domainKeywords.some((kw) => q.includes(kw));
   if (!isPlantRelated) {
-    return "Xin lỗi, tôi là **ARIA** — Trợ lý Kỹ thuật chuyên trách vận hành **Nhà máy VSIP-02** và nền tảng **NEXUS SCADA**, nên không thể trả lời các nội dung ngoài phạm vi này. Bạn cần tôi kiểm tra hay điều chỉnh thiết bị nào trên hệ thống không?";
+    return "Xin lỗi, tôi là **ARIA** — Trợ lý Kỹ thuật chuyên trách vận hành **Nhà máy VSIP-02** và nền tảng **NEXUS SCADA**, nên không thể trả lời các nội dung ngoài phạm vi này. Bạn cần tôi kiểm tra hay điều chỉnh phần nào trên hệ thống không?";
   }
 
   if (q.includes("nhiệt") || q.includes("mtr-01") || q.includes("động cơ")) {
@@ -992,40 +1707,41 @@ function buildLocalVietnameseResponse(question: string, ctxJson: string): string
     ].join("\n");
   }
 
-  if (q.includes("biên bản") || q.includes("báo cáo") || q.includes("sự cố")) {
-    return [
-      `### BIÊN BẢN TÌNH TRẠNG KỸ THUẬT & AN TOÀN CA TRỰC (VSIP-02)`,
-      `- **Thời điểm trích xuất:** ${new Date().toLocaleString("vi-VN")}`,
-      `- **Khả dụng dây chuyền (OEE A):** ${ctx.shiftAvailabilityPct}% | Trạng thái E-STOP: ${ctx.eStopActive ? "ĐANG KÍCH HOẠT" : "Bình thường"}`,
-      `- **Thiết bị chính:** MTR-01 (${ctx.motor.status}, ${ctx.motor.tempC}°C, ${ctx.motor.rpm} RPM) • PMP-01 (${ctx.pump.pressureBar} Bar) • Kho lạnh (${ctx.coldRoomTempC}°C)`,
-      `- **Môi trường QCVN 40:** pH nước thải **${ctx.wastewaterPh}** (đạt chuẩn 6.0–9.0) • CO **${ctx.gas.coPpm} ppm** • Cảnh báo mở: **${ctx.activeAlarmsCount}**`,
-      `- **Chuỗi khối Blockchain:** Đã xác thực **${ctx.blockchainBlocks} Block** bất biến phục vụ truy xuất nguồn gốc.`,
-    ].join("\n");
-  }
-
   return [
     `### Tổng quan Trạng thái Nhà máy Thực phẩm & Đồ uống VSIP-02`,
     `- **Vận hành Phân khu A:** MTR-01 **${ctx.motor.status}** (${ctx.motor.tempC}°C, ${ctx.motor.rpm} RPM, rung ${ctx.motor.vibrationMmS} mm/s) • Bồn thanh trùng **${ctx.pump.tankLevelPct}%** (${ctx.pump.pressureBar} Bar) • Van giải nhiệt **${ctx.valve?.valveOpenPct ?? 35}%**.`,
     `- **Môi trường & Kho lạnh (Zone B):** Kho lạnh **${ctx.coldRoomTempC}°C**, Nước thải pH **${ctx.wastewaterPh}**, Khí CO **${ctx.gas.coPpm} ppm**, NH3 **${ctx.gas.nh3Ppm} ppm**.`,
-    `- **Hiệu suất & Năng lượng:** OEE Availability **${ctx.shiftAvailabilityPct}%** • Tổng tải **${ctx.energy.totalKw} kW** • Cos φ **${ctx.energy.powerFactor}** • Blockchain **${ctx.blockchainBlocks} Block**.`,
-    ctx.activeAlarmsCount > 0
-      ? `- **Lưu ý:** Đang có **${ctx.activeAlarmsCount} cảnh báo ISA-18.2** cần xác nhận/xử lý tại mục Cảnh báo & Luật.`
-      : `- **Kết luận:** Toàn dây chuyền vận hành ổn định, đạt chuẩn an toàn OT và QCVN.`,
+    `- **Cảnh báo ISA-18.2 chưa xác nhận:** **${ctx.unackedAlarmsCount}** • Tổng tải **${ctx.energy.totalKw} kW** • Blockchain **${ctx.blockchainBlocks} Block**.`,
   ].join("\n");
 }
 
 function buildSystemPrompt(ctxJson: string, actor?: SessionPayload): string {
   return [
-    "Bạn là ARIA — Trợ lý Kỹ sư Trưởng Tự động hóa & Điều hành SCADA/IIoT của Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương) trên nền tảng web NEXUS SCADA.",
+    "Bạn là ARIA — Trợ lý Kỹ sư Trưởng Tự động hóa & Điều hành Toàn bộ Nền tảng NEXUS SCADA tại Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương).",
     actor
       ? `Người đang thao tác: ${actor.fullName} (Vai trò: ${actor.role}, Bộ phận: ${actor.department}).`
       : "",
     "",
-    "PHÂN LOẠI & QUY TẮC HÀNH ĐỘNG BẮT BUỘC:",
-    "1. **Thực thi lệnh điều khiển trực tiếp (ƯU TIÊN CAO NHẤT):** Khi người dùng yêu cầu BẬT/TẮT, CHỈNH, TĂNG/GIẢM, ĐẶT, KHÓA/MỞ KHÓA LOTO, KÍCH HOẠT/RESET E-STOP, DIỄN TẬP SỰ CỐ, CHUYỂN BIỂU GIÁ ĐIỆN, KHỞI CHẠY/HỦY MẺ MES, GHI NHẬN KHỐI QCVN, TẠO PHIẾU BẢO TRÌ CMMS, hoặc CHUYỂN TRANG / BẬT TẮT WALLBOARD -> BẮT BUỘC gọi ngay công cụ (tool) tương ứng để thực hiện thật trên hệ thống thay vì chỉ hướng dẫn suông. Nếu người dùng ra nhiều lệnh trong 1 câu, hãy gọi đủ các tool cùng lúc.",
-    "2. **Giao tiếp thông thường** (chào hỏi, cảm ơn, hỏi 'bạn là ai', 'bạn làm được gì'): Trả lời thân thiện, tự nhiên, NGẮN GỌN trong 2-3 câu Tiếng Việt (không viết hồ sơ dài dòng, không dùng đường kẻ ---).",
-    "3. **Chuyên môn Nhà máy VSIP-02 & Web NEXUS SCADA:** Trả lời chính xác theo JSON Telemetry thời gian thực, trình bày gọn gàng bằng tiêu đề ngắn (###), gạch đầu dòng (- ) và **in đậm** thông số chính (KHÔNG dùng đường kẻ ---).",
-    "4. **Chủ đề KHÔNG liên quan** (nấu ăn gia đình, du lịch, giải trí, thể thao, thơ ca/truyện, chứng khoán, lập trình/bài tập chung ngoài SCADA, chính trị, đời sống...): TỪ CHỐI LỊCH SỰ trong đúng 2 câu ngắn gọn và gợi ý quay lại hỗ trợ vận hành VSIP-02 / NEXUS SCADA.",
+    "PHÂN LOẠI & QUY TẮC CHỌN CÔNG CỤ BẮT BUỘC:",
+    "1. **Thực thi lệnh điều khiển trực tiếp (ƯU TIÊN CAO NHẤT):** Bất cứ khi nào người dùng ra lệnh thao tác trên web hoặc nhà máy, BẮT BUỘC chọn ĐÚNG công cụ tương ứng để thực hiện thật:",
+    "   - Cảnh báo ISA / ISA-18.2 (xác nhận, ACK, xóa/đóng hết cảnh báo, xem danh sách cảnh báo): DÙNG `manage_isa182_alarms` (TUYỆT ĐỐI KHÔNG ĐƯỢC dùng `mint_qcvn_block` cho cảnh báo ISA!). Nếu người dùng bảo 'xác nhận hết cảnh báo ISA' -> dùng `action: \"ACK_ALL\"`; nếu bảo 'xóa / xử lý / đóng sạch cảnh báo ISA' -> dùng `action: \"CLEAR_ALL\"`.",
+    "   - Thiết bị Phân khu A (MTR-01, PMP-01, VLV-01, FAN-01): DÙNG `control_device`.",
+    "   - Vòng kín PID Auto: DÙNG `set_pid_control`.",
+    "   - Khóa/mở khóa bảo trì LOTO: DÙNG `set_device_loto`.",
+    "   - Dừng khẩn cấp E-STOP / Diễn tập sự cố FAT/SAT: DÙNG `trigger_estop` hoặc `trigger_fault_test`.",
+    "   - Luật tự động hóa (tạo/bật/tắt/xóa luật): DÙNG `manage_automation_rules`.",
+    "   - Biểu giá điện EVN (cao điểm/bình thường): DÙNG `set_ems_tariff`.",
+    "   - Mẻ sản xuất MES (chạy/hủy): DÙNG `manage_mes_batch`.",
+    "   - Phiếu bảo trì CMMS & tồn kho phụ tùng: DÙNG `manage_cmms`.",
+    "   - Chuỗi khối QCVN 40 (CHỈ khi được yêu cầu ghi nhận khối QCVN / Blockchain): DÙNG `mint_qcvn_block` hoặc `test_blockchain_integrity`.",
+    "   - Camera Giám sát Thị giác AI (CAM-01/CAM-02): DÙNG `trigger_vision_event`.",
+    "   - Ký bàn giao ca trực: DÙNG `sign_shift_handover`.",
+    "   - Kiểm định Sổ cái SHA-256 / Mô phỏng What-If: DÙNG `verify_audit_ledger` / `run_what_if_simulation`.",
+    "   - Chuyển trang web, bật/tắt Wallboard, mở hộp thoại Bàn giao ca/Chẩn đoán, bật/tắt còi: DÙNG `control_ui`.",
+    "   - Nếu yêu cầu gồm nhiều bước, gọi đồng thời tất cả các tool cần thiết.",
+    "2. **Giao tiếp thông thường** (chào hỏi, cảm ơn, hỏi 'bạn là ai'): Trả lời thân thiện, tự nhiên, NGẮN GỌN 2-3 câu Tiếng Việt.",
+    "3. **Hỏi đáp thông tin Nhà máy VSIP-02 & Web NEXUS SCADA:** Trả lời chính xác theo JSON Telemetry thời gian thực, trình bày gọn đẹp bằng tiêu đề ngắn (###), gạch đầu dòng (- ) và **in đậm** thông số chính (KHÔNG dùng đường kẻ ---).",
+    "4. **Chủ đề KHÔNG liên quan** (nấu ăn gia đình, du lịch, giải trí, thể thao, thơ ca/truyện, chứng khoán, lập trình/bài tập chung ngoài SCADA, chính trị, đời sống...): TỪ CHỐI LỊCH SỰ trong 2 câu ngắn gọn.",
     "5. KHÔNG BAO GIỜ tự nhận là Gemini, Google hay tiết lộ tên model/hàm nội bộ.",
     `Dữ liệu Telemetry thời gian thực hiện tại (JSON): ${ctxJson}`,
   ]
@@ -1041,7 +1757,7 @@ export async function askIndustrialCopilot(params: {
   actor?: SessionPayload;
   ipAddress?: string;
 }): Promise<CopilotReply> {
-  const ctxJson = await buildLivePlantContext();
+  const initialCtxJson = await buildLivePlantContext();
   const key =
     params.apiKey?.trim() ||
     process.env.AI_API_KEY?.trim() ||
@@ -1058,30 +1774,45 @@ export async function askIndustrialCopilot(params: {
         content: t.content,
       }));
 
-      const messages: Array<Record<string, unknown>> = [
-        { role: "system", content: buildSystemPrompt(ctxJson, params.actor) },
+      const executedActions: ExecutedAction[] = [];
+      const uiActions: UiAction[] = [];
+      const convoMessages: Array<Record<string, unknown>> = [
         ...recentHistory,
         { role: "user", content: params.message },
       ];
 
-      const res = await fetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${key}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.3,
-          max_tokens: 900,
-          tools: ARIA_TOOLS,
-          tool_choice: "auto",
-          messages,
-        }),
-        signal: AbortSignal.timeout(25_000),
-      });
+      let latestCtxJson = initialCtxJson;
 
-      if (res.ok) {
+      for (let round = 0; round < 3; round++) {
+        const allowTools = round < 2;
+        const res = await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${key}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            temperature: round === 0 ? 0.25 : 0.2,
+            max_tokens: 900,
+            ...(allowTools ? { tools: ARIA_TOOLS, tool_choice: "auto" } : {}),
+            messages: [
+              {
+                role: "system",
+                content: buildSystemPrompt(latestCtxJson, params.actor),
+              },
+              ...convoMessages,
+            ],
+          }),
+          signal: AbortSignal.timeout(25_000),
+        });
+
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          console.warn("[ARIA_LLM_HTTP_ERROR]", res.status, errText.slice(0, 200));
+          break;
+        }
+
         const json = (await res.json()) as {
           choices?: Array<{
             message?: {
@@ -1095,9 +1826,7 @@ export async function askIndustrialCopilot(params: {
         const assistantMsg = json.choices?.[0]?.message;
         const toolCalls = assistantMsg?.tool_calls;
 
-        if (toolCalls && toolCalls.length > 0) {
-          const executedActions: ExecutedAction[] = [];
-          const uiActions: UiAction[] = [];
+        if (toolCalls && toolCalls.length > 0 && allowTools) {
           const toolMessages: Array<Record<string, unknown>> = [];
 
           for (const tc of toolCalls) {
@@ -1113,72 +1842,14 @@ export async function askIndustrialCopilot(params: {
             });
           }
 
-          const updatedCtxJson = await buildLivePlantContext();
-          const followUpMessages: Array<Record<string, unknown>> = [
-            { role: "system", content: buildSystemPrompt(updatedCtxJson, params.actor) },
-            ...recentHistory,
-            { role: "user", content: params.message },
-            {
-              role: "assistant",
-              content: extractChatContent(assistantMsg?.content) || "",
-              tool_calls: toolCalls,
-            },
-            ...toolMessages,
-          ];
-
-          try {
-            const res2 = await fetch(`${baseUrl}/chat/completions`, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${key}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                model,
-                temperature: 0.25,
-                max_tokens: 700,
-                messages: followUpMessages,
-              }),
-              signal: AbortSignal.timeout(25_000),
-            });
-
-            if (res2.ok) {
-              const json2 = (await res2.json()) as {
-                choices?: Array<{ message?: { content?: unknown } }>;
-              };
-              const finalAnswer = extractChatContent(
-                json2.choices?.[0]?.message?.content
-              );
-              if (finalAnswer) {
-                return {
-                  answer: finalAnswer,
-                  engine: "ARIA_LIVE_LLM",
-                  model,
-                  generatedAt: new Date().toISOString(),
-                  executedActions,
-                  ...(uiActions.length > 0 ? { uiActions } : {}),
-                };
-              }
-            }
-          } catch (err2) {
-            console.warn(
-              "[ARIA_TOOL_FOLLOWUP_FALLBACK]",
-              err2 instanceof Error ? err2.message : err2
-            );
-          }
-
-          const fallbackSummary = executedActions
-            .map((a) => `- **${a.ok ? "Đã thực thi" : "Không thành công"}:** ${a.detail}`)
-            .join("\n");
-
-          return {
-            answer: fallbackSummary,
-            engine: "ARIA_LIVE_LLM",
-            model,
-            generatedAt: new Date().toISOString(),
-            executedActions,
-            ...(uiActions.length > 0 ? { uiActions } : {}),
-          };
+          convoMessages.push({
+            role: "assistant",
+            content: extractChatContent(assistantMsg?.content) || "",
+            tool_calls: toolCalls,
+          });
+          convoMessages.push(...toolMessages);
+          latestCtxJson = await buildLivePlantContext();
+          continue;
         }
 
         const answer = extractChatContent(assistantMsg?.content);
@@ -1188,11 +1859,25 @@ export async function askIndustrialCopilot(params: {
             engine: "ARIA_LIVE_LLM",
             model,
             generatedAt: new Date().toISOString(),
+            ...(executedActions.length > 0 ? { executedActions } : {}),
+            ...(uiActions.length > 0 ? { uiActions } : {}),
           };
         }
-      } else {
-        const errText = await res.text().catch(() => "");
-        console.warn("[ARIA_LLM_HTTP_ERROR]", res.status, errText.slice(0, 200));
+        break;
+      }
+
+      if (executedActions.length > 0) {
+        const fallbackSummary = executedActions
+          .map((a) => `- **${a.ok ? "Đã thực thi" : "Không thành công"}:** ${a.detail}`)
+          .join("\n");
+        return {
+          answer: fallbackSummary,
+          engine: "ARIA_LIVE_LLM",
+          model,
+          generatedAt: new Date().toISOString(),
+          executedActions,
+          ...(uiActions.length > 0 ? { uiActions } : {}),
+        };
       }
     } catch (err) {
       console.warn("[ARIA_LLM_FALLBACK]", err instanceof Error ? err.message : err);
@@ -1200,7 +1885,7 @@ export async function askIndustrialCopilot(params: {
   }
 
   return {
-    answer: buildLocalVietnameseResponse(params.message, ctxJson),
+    answer: buildLocalVietnameseResponse(params.message, initialCtxJson),
     engine: "ARIA_OFFLINE_ENGINE",
     generatedAt: new Date().toISOString(),
   };

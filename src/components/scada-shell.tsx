@@ -170,11 +170,31 @@ export function ScadaShell({
       setWallboardMode(next);
       window.dispatchEvent(new CustomEvent("nexus-wallboard-change", { detail: next }));
     };
+    const onOpenDrawer = (e: Event) => {
+      const target = (e as CustomEvent<string>).detail;
+      if (target === "SHIFT_HANDOVER") setShiftOpen(true);
+      else if (target === "AI_ADVISOR") setAdvisorOpen(true);
+      else if (target === "COMMAND_PALETTE") setPaletteOpen(true);
+      else if (target === "CLOSE_ALL") {
+        setShiftOpen(false);
+        setAdvisorOpen(false);
+        setPaletteOpen(false);
+      }
+    };
+    const onSetSound = (e: Event) => {
+      const next = Boolean((e as CustomEvent<boolean>).detail);
+      setSoundOn(next);
+      IndustrialAudio.setEnabled(next);
+    };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("nexus-set-wallboard", onSetWallboard);
+    window.addEventListener("nexus-open-drawer", onOpenDrawer);
+    window.addEventListener("nexus-set-sound", onSetSound);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("nexus-set-wallboard", onSetWallboard);
+      window.removeEventListener("nexus-open-drawer", onOpenDrawer);
+      window.removeEventListener("nexus-set-sound", onSetSound);
     };
   }, []);
 

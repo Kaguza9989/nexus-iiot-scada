@@ -54,6 +54,14 @@ export function MesWorkspaceClient({
   const { toast } = useToast();
   const [batches, setBatches] = React.useState(initialBatches);
   const [activeBatch, setActiveBatch] = React.useState<ActiveBatchState | null>(initialActiveBatch);
+
+  React.useEffect(() => {
+    setBatches(initialBatches);
+  }, [initialBatches]);
+
+  React.useEffect(() => {
+    setActiveBatch(initialActiveBatch);
+  }, [initialActiveBatch]);
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
   const [certBatch, setCertBatch] = React.useState<BatchHistoryRow | null>(null);
 

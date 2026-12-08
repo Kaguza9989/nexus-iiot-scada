@@ -96,6 +96,10 @@ export function BlockchainWorkspaceClient({
   const [chain, setChain] = React.useState(initialChain);
   const [busy, setBusy] = React.useState(false);
 
+  React.useEffect(() => {
+    setChain(initialChain);
+  }, [initialChain]);
+
   async function handleMintEnvBlock() {
     if (!canMint) {
       toast("Vai trò hiện tại không có quyền ghi nhận khối quan trắc mới.", "warning");

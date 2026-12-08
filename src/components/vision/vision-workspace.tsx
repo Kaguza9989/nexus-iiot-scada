@@ -37,6 +37,10 @@ export function VisionWorkspaceClient({
   const { toast } = useToast();
   const [events, setEvents] = React.useState(initialEvents);
 
+  React.useEffect(() => {
+    setEvents(initialEvents);
+  }, [initialEvents]);
+
   // CAM-01 Live PPE State
   const [ppeViolation, setPpeViolation] = React.useState(false);
   const [workerX, setWorkerX] = React.useState(130);

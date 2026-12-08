@@ -152,6 +152,10 @@ export function EmsWorkspaceClient({
   const [data, setData] = React.useState(initialData);
   const [busy, setBusy] = React.useState(false);
 
+  React.useEffect(() => {
+    setData(initialData);
+  }, [initialData]);
+
   const reload = React.useCallback(async () => {
     const res = await fetch("/api/ems/overview");
     if (res.ok) {
