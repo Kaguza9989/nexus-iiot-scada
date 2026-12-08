@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { handleApiError, requireAuth, requireRoles } from "@/lib/rbac";
 import { createRuleSchema } from "@/lib/validations";
 import { plantEngine } from "@/server/engine/plant-engine";
+import { appendSignedAuditLog } from "@/server/services/ledger.service";
 
 export const dynamic = "force-dynamic";
 
@@ -48,18 +49,16 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    await prisma.controlAuditLog.create({
-      data: {
-        actorId: session.userId,
-        actorEmail: session.email,
-        actorRole: session.role,
-        action: "AUTOMATION_RULE_CREATED",
-        targetDeviceCode: rule.sourceDeviceCode,
-        newStateJson: JSON.stringify(rule),
-        source: "OPERATOR_HMI",
-        ipAddress: ip,
-        severity: "INFO",
-      },
+    await appendSignedAuditLog({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: "AUTOMATION_RULE_CREATED",
+      targetDeviceCode: rule.sourceDeviceCode,
+      newStateJson: JSON.stringify(rule),
+      source: "OPERATOR_HMI",
+      ipAddress: ip,
+      severity: "INFO",
     });
 
     await plantEngine.reloadRules();

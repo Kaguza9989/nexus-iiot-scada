@@ -10,10 +10,11 @@ export default async function AuditPage() {
   const session = await getSession();
   if (!session) redirect("/login");
 
-  const [esg, logs] = await Promise.all([
+  const [esg, logs, envLedger] = await Promise.all([
     AnalyticsService.getEsgQcvnReport(),
     prisma.controlAuditLog.findMany({ orderBy: { createdAt: "desc" }, take: 100 }),
+    prisma.environmentalLedger.findMany({ orderBy: { createdAt: "desc" }, take: 30 }),
   ]);
 
-  return <AuditEsgClient esg={esg} logs={logs} />;
+  return <AuditEsgClient esg={esg} logs={logs} envLedger={envLedger} userRole={session.role} />;
 }

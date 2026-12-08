@@ -17,6 +17,7 @@ export function safeJsonParse<T>(json: string | null | undefined, fallback: T): 
 export const ROLE_LABELS: Record<string, string> = {
   PLANT_DIRECTOR: "Giám đốc Nhà máy",
   CONTROL_ENGINEER: "Kỹ sư Điều khiển SCADA",
+  SAFETY_AUDITOR: "Thanh tra An toàn & Môi trường",
   VIEWER: "Nhân viên Giám sát (Chỉ xem)",
 };
 

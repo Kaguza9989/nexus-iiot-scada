@@ -73,7 +73,7 @@ const NAV_ITEMS = [
   },
   {
     href: "/hardware",
-    label: "Cổng Kết nối Edge / PLC",
+    label: "ISA-95 UNS & Edge Gateway",
     icon: Cpu,
   },
 ];
@@ -213,7 +213,7 @@ export function ScadaShell({
               <div className="flex items-center gap-1.5">
                 <span className="font-extrabold text-lg tracking-tight">NEXUS</span>
                 <Badge variant="default" className="text-[10px] px-1.5 py-0">
-                  V3.0
+                  V4.0
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">IIoT • MES • EMS • CMMS</p>
@@ -320,9 +320,15 @@ export function ScadaShell({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-extrabold">NEXUS SCADA V3.0</span>
+                <span className="text-sm font-extrabold">NEXUS SCADA V4.0</span>
                 <Badge
-                  variant={session.role === "VIEWER" ? "warning" : "success"}
+                  variant={
+                    session.role === "VIEWER"
+                      ? "warning"
+                      : session.role === "SAFETY_AUDITOR"
+                      ? "default"
+                      : "success"
+                  }
                   className="text-[10px]"
                 >
                   {ROLE_LABELS[session.role] || session.role}

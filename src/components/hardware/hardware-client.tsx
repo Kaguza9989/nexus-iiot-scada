@@ -1,12 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { Cpu, Copy, Send, CheckCircle2, Radio, Loader2 } from "lucide-react";
+import { Cpu, Copy, Send, CheckCircle2, Radio, Loader2, FolderTree } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { useToast } from "@/components/providers";
+import { UnsBrowser } from "@/components/hardware/uns-browser";
 
 interface HardwareDeviceRow {
   id: string;
@@ -87,6 +88,7 @@ export function HardwareIntegrationClient({
   devices: HardwareDeviceRow[];
 }) {
   const { toast } = useToast();
+  const [activeTab, setActiveTab] = React.useState<"UNS" | "SDK">("UNS");
   const [selectedToken, setSelectedToken] = React.useState(
     devices.find((d) => d.deviceCode === "ENV-GAS")?.deviceToken || devices[0]?.deviceToken || ""
   );
@@ -134,16 +136,38 @@ export function HardwareIntegrationClient({
     <div className="space-y-6">
       <div>
         <Badge variant="default" className="mb-1">
-          Edge Gateway SDK • Modbus TCP / OPC-UA / MQTT
+          ISA-95 Unified Namespace • OPC-UA / Sparkplug B / Edge SDK
         </Badge>
         <h1 className="text-2xl font-extrabold">
-          Cổng Kết nối Thiết bị Trường &amp; Edge Gateway SDK (PLC / ESP32)
+          Không gian Dữ liệu Hợp nhất ISA-95 (UNS) &amp; Cổng Kết nối Thiết bị Trường
         </h1>
         <p className="text-sm text-muted-foreground">
-          Giao tiếp hai chiều giữa bộ điều khiển công nghiệp (PLC, ESP32, cảm biến Modbus/MQTT) và trung tâm điều hành VSIP-02 qua REST/MQTT với xác thực <code className="font-mono text-primary">x-device-token</code> tại <code className="font-mono">/api/edge/ingest</code>.
+          Giám sát cây phân cấp Tag chuẩn ISA-95 (<code className="font-mono text-primary">VSIP_CORP/BINH_DUONG_SITE02/...</code>) và tích hợp hai chiều với PLC / ESP32 qua <code className="font-mono">/api/edge/ingest</code>.
         </p>
       </div>
 
+      <div className="flex items-center gap-2 flex-wrap border-b pb-3">
+        <Button
+          size="sm"
+          variant={activeTab === "UNS" ? "default" : "outline"}
+          onClick={() => setActiveTab("UNS")}
+        >
+          <FolderTree className="h-4 w-4" />
+          ISA-95 UNS Tag Browser (OPC-UA / Sparkplug B)
+        </Button>
+        <Button
+          size="sm"
+          variant={activeTab === "SDK" ? "default" : "outline"}
+          onClick={() => setActiveTab("SDK")}
+        >
+          <Cpu className="h-4 w-4" />
+          Edge Gateway SDK (ESP32 / PLC)
+        </Button>
+      </div>
+
+      {activeTab === "UNS" ? (
+        <UnsBrowser />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Device Tokens & Simulator Tester */}
         <div className="lg:col-span-5 space-y-5">
@@ -272,6 +296,7 @@ export function HardwareIntegrationClient({
           </CardContent>
         </Card>
       </div>
+      )}
     </div>
   );
 }

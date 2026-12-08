@@ -14,6 +14,7 @@ import {
   Eye,
   Loader2,
   AlertCircle,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,7 +39,16 @@ const SHIFT_ACCOUNTS = [
     email: "engineer@nexus-iiot.vn",
     icon: Wrench,
     color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/30",
-    desc: "Bật/tắt rơ-le, chỉnh tần số Biến tần Hz, độ mở Van %, thử nghiệm sự cố & luật tự động.",
+    desc: "Bật/tắt rơ-le, chỉnh Biến tần, PID Auto, khóa LOTO, thử nghiệm sự cố & xử lý CMMS.",
+  },
+  {
+    role: "SAFETY_AUDITOR",
+    title: "Thanh tra An toàn & Môi trường (Audit)",
+    name: "ThS. Đặng Hoàng Long",
+    email: "auditor@nexus-iiot.vn",
+    icon: ShieldCheck,
+    color: "text-violet-500 bg-violet-500/10 border-violet-500/30",
+    desc: "Kiểm định toàn vẹn chuỗi băm SHA-256 sổ cái QCVN & Nhật ký SOE; bị chặn 403 khi thao tác OT.",
   },
   {
     role: "VIEWER",

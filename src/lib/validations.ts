@@ -108,6 +108,8 @@ export const createWorkOrderSchema = z.object({
   title: z.string().min(4, "Tiêu đề phiếu tối thiểu 4 ký tự").max(160),
   rootCause: z.string().min(4, "Mô tả nguyên nhân tối thiểu 4 ký tự").max(500),
   spareParts: z.string().max(200).default("Kiểm tra & cân chỉnh cơ điện"),
+  sparePartSku: z.string().max(40).optional().nullable(),
+  sparePartQty: z.number().int().min(1).max(50).optional(),
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("HIGH"),
   assigneeName: z.string().min(2).max(100).default("KTV. Phạm Minh Tuấn"),
   source: z.enum(["MANUAL", "AUTO_INTERLOCK", "PREDICTIVE_AI"]).default("MANUAL"),
@@ -116,6 +118,29 @@ export const createWorkOrderSchema = z.object({
 export const updateWorkOrderSchema = z.object({
   status: z.enum(["PENDING", "IN_PROGRESS", "COMPLETED"]),
   spareParts: z.string().max(200).optional(),
+  sparePartSku: z.string().max(40).optional().nullable(),
+  sparePartQty: z.number().int().min(1).max(50).optional(),
+});
+
+export const restockPartSchema = z.object({
+  id: z.string().min(3),
+  deltaQty: z.number().int().min(1).max(500),
+});
+
+export const pidConfigSchema = z.object({
+  enabled: z.boolean(),
+  setpointTempC: z.number().min(40).max(85),
+  kp: z.number().min(0).max(10),
+  ki: z.number().min(0).max(3),
+  kd: z.number().min(0).max(5),
+});
+
+export const whatIfSchema = z.object({
+  productionLoadPct: z.number().min(50).max(150),
+  ambientTempC: z.number().min(15).max(50),
+  valveOverridePct: z.number().min(0).max(100).optional(),
+  usePidAuto: z.boolean().default(true),
+  tariffType: z.enum(["NORMAL", "PEAK"]).default("NORMAL"),
 });
 
 export const setTariffSchema = z.object({

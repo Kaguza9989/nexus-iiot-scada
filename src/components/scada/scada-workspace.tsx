@@ -19,12 +19,18 @@ import {
   Zap,
   ShieldOff,
   Unlock,
+  History,
+  Play,
+  Pause,
+  Gauge,
+  Sparkles,
 } from "lucide-react";
 import type { DeviceSnapshotItem, PlantSnapshot } from "@/server/engine/plant-engine";
 import type { SessionPayload } from "@/lib/auth";
 import { METRIC_DISPLAY, formatVnd } from "@/lib/utils";
 import { IndustrialAudio } from "@/lib/alarm-sound";
 import { DigitalTwinPid } from "@/components/scada/digital-twin-pid";
+import { WhatIfSandbox } from "@/components/scada/what-if-sandbox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -48,6 +54,24 @@ export function ScadaWorkspaceClient({
   const [creatingCmms, setCreatingCmms] = React.useState(false);
   const [lotoModalDevice, setLotoModalDevice] = React.useState<DeviceSnapshotItem | null>(null);
   const [lotoReasonInput, setLotoReasonInput] = React.useState("Bảo trì cơ điện / Cô lập an toàn");
+
+  // V4.0 Deck Tabs
+  const [activeDeckTab, setActiveDeckTab] = React.useState<"CONTROL" | "PID" | "WHATIF">("CONTROL");
+
+  // V4.0 Historian DVR Playback State
+  const [dvrMode, setDvrMode] = React.useState<"LIVE" | "REPLAY">("LIVE");
+  const [dvrFrames, setDvrFrames] = React.useState<PlantSnapshot[]>([]);
+  const [dvrIndex, setDvrIndex] = React.useState(0);
+  const [dvrPlaying, setDvrPlaying] = React.useState(false);
+  const [dvrSpeed, setDvrSpeed] = React.useState<0.5 | 1 | 2>(1);
+
+  // V4.0 PID Form State
+  const [pidEnabled, setPidEnabled] = React.useState(initialSnapshot.pid?.enabled ?? false);
+  const [pidSetpoint, setPidSetpoint] = React.useState(initialSnapshot.pid?.setpointTempC ?? 60);
+  const [pidKp, setPidKp] = React.useState(initialSnapshot.pid?.kp ?? 2.8);
+  const [pidKi, setPidKi] = React.useState(initialSnapshot.pid?.ki ?? 0.35);
+  const [pidKd, setPidKd] = React.useState(initialSnapshot.pid?.kd ?? 0.9);
+  const [pidSaving, setPidSaving] = React.useState(false);
 
   const canControl = session.role === "PLANT_DIRECTOR" || session.role === "CONTROL_ENGINEER";
 
@@ -121,6 +145,78 @@ export function ScadaWorkspaceClient({
       es.close();
     };
   }, [syncSlidersFromSnapshot]);
+
+  React.useEffect(() => {
+    if (dvrMode !== "REPLAY" || !dvrPlaying || dvrFrames.length === 0) return;
+    const intervalMs = dvrSpeed === 2 ? 500 : dvrSpeed === 0.5 ? 2000 : 1000;
+    const id = setInterval(() => {
+      setDvrIndex((prev) => {
+        if (prev >= dvrFrames.length - 1) {
+          setDvrPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, intervalMs);
+    return () => clearInterval(id);
+  }, [dvrMode, dvrPlaying, dvrSpeed, dvrFrames.length]);
+
+  async function enterDvrReplay() {
+    const res = await fetch("/api/telemetry/history");
+    if (!res.ok) {
+      toast("Không thể tải bộ đệm hộp đen DVR.", "warning");
+      return;
+    }
+    const json = (await res.json()) as { snapshots?: PlantSnapshot[] };
+    const frames = json.snapshots ?? [];
+    if (frames.length === 0) {
+      toast("Chưa có dữ liệu lịch sử trong bộ đệm DVR.", "info");
+      return;
+    }
+    setDvrFrames(frames);
+    setDvrIndex(Math.max(0, frames.length - 15));
+    setDvrMode("REPLAY");
+    setDvrPlaying(false);
+  }
+
+  async function applyPidConfig(nextEnabled?: boolean) {
+    if (!canControl) {
+      toast("Vai trò hiện tại không có quyền cấu hình vòng kín PID.", "warning");
+      return;
+    }
+    setPidSaving(true);
+    try {
+      const enabledToSend = nextEnabled !== undefined ? nextEnabled : pidEnabled;
+      const res = await fetch("/api/control/pid", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: enabledToSend,
+          setpointTempC: Number(pidSetpoint),
+          kp: Number(pidKp),
+          ki: Number(pidKi),
+          kd: Number(pidKd),
+        }),
+      });
+      const json = (await res.json()) as { pid?: PlantSnapshot["pid"]; error?: string };
+      if (!res.ok) {
+        toast(json.error || "Không thể cập nhật thông số PID.", "warning");
+        return;
+      }
+      setPidEnabled(enabledToSend);
+      toast(
+        enabledToSend
+          ? `Đã kích hoạt vòng kín PID Auto (SP = ${pidSetpoint}°C, Kp=${pidKp}, Ki=${pidKi}, Kd=${pidKd})`
+          : "Đã chuyển sang chế độ điều khiển Van thủ công (MANUAL).",
+        "success"
+      );
+    } finally {
+      setPidSaving(false);
+    }
+  }
+
+  const displayedSnapshot =
+    dvrMode === "REPLAY" && dvrFrames[dvrIndex] ? dvrFrames[dvrIndex] : snapshot;
 
   async function sendDeviceCommand(payload: {
     deviceCode: "MTR-01" | "PMP-01" | "VLV-01" | "FAN-01";
@@ -452,10 +548,121 @@ export function ScadaWorkspaceClient({
         </div>
       )}
 
-      {/* Digital Twin P&ID */}
-      <DigitalTwinPid snapshot={snapshot} />
+      {/* V4.0 Historian DVR Playback Strip */}
+      <div className="rounded-2xl border bg-card/80 px-4 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <History className="h-4 w-4 text-cyan-500" />
+          <span className="text-xs font-extrabold uppercase tracking-wide">
+            Hộp đen DVR (Tua lại Sự cố 120s)
+          </span>
+          <div className="inline-flex rounded-lg border p-0.5 bg-muted/40">
+            <button
+              type="button"
+              onClick={() => {
+                setDvrMode("LIVE");
+                setDvrPlaying(false);
+              }}
+              className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition ${
+                dvrMode === "LIVE" ? "bg-emerald-500 text-slate-950" : "text-muted-foreground"
+              }`}
+            >
+              ● LIVE
+            </button>
+            <button
+              type="button"
+              onClick={() => void enterDvrReplay()}
+              className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition ${
+                dvrMode === "REPLAY" ? "bg-amber-500 text-slate-950" : "text-muted-foreground"
+              }`}
+            >
+              ⏪ REPLAY
+            </button>
+          </div>
+          {dvrMode === "REPLAY" && (
+            <Badge variant="warning" className="font-mono text-[11px]">
+              Khung hình {dvrIndex + 1}/{dvrFrames.length} •{" "}
+              {new Date(displayedSnapshot.timestamp).toLocaleTimeString("vi-VN")}
+            </Badge>
+          )}
+        </div>
 
-      {/* Control Deck + Fault Injection */}
+        {dvrMode === "REPLAY" ? (
+          <div className="flex items-center gap-3 flex-1 max-w-xl">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setDvrPlaying((p) => !p)}
+            >
+              {dvrPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            </Button>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(0, dvrFrames.length - 1)}
+              value={dvrIndex}
+              onChange={(e) => {
+                setDvrPlaying(false);
+                setDvrIndex(Number(e.target.value));
+              }}
+              className="flex-1 accent-amber-500 cursor-pointer"
+            />
+            <div className="flex items-center gap-1">
+              {([0.5, 1, 2] as const).map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() => setDvrSpeed(sp)}
+                  className={`px-2 py-1 rounded border text-[11px] font-mono font-bold cursor-pointer ${
+                    dvrSpeed === sp ? "bg-primary text-primary-foreground border-primary" : "text-muted-foreground"
+                  }`}
+                >
+                  {sp}x
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            Đang ghi vòng đệm 1Hz • Bấm <strong>REPLAY</strong> để tua lại trạng thái P&amp;ID trước sự cố
+          </span>
+        )}
+      </div>
+
+      {/* Digital Twin P&ID */}
+      <DigitalTwinPid snapshot={displayedSnapshot} />
+
+      {/* V4.0 Crisp 3-Tab Engineering Deck */}
+      <div className="flex items-center gap-2 flex-wrap border-b pb-3">
+        <Button
+          size="sm"
+          variant={activeDeckTab === "CONTROL" ? "default" : "outline"}
+          onClick={() => setActiveDeckTab("CONTROL")}
+        >
+          <Sliders className="h-4 w-4" />
+          Điều khiển OT &amp; LOTO
+        </Button>
+        <Button
+          size="sm"
+          variant={activeDeckTab === "PID" ? "default" : "outline"}
+          onClick={() => setActiveDeckTab("PID")}
+        >
+          <Gauge className="h-4 w-4" />
+          Vòng kín PID Auto
+          {snapshot.pid?.enabled && (
+            <Badge variant="success" className="ml-1 text-[9px] px-1.5">AUTO</Badge>
+          )}
+        </Button>
+        <Button
+          size="sm"
+          variant={activeDeckTab === "WHATIF" ? "default" : "outline"}
+          onClick={() => setActiveDeckTab("WHATIF")}
+        >
+          <Sparkles className="h-4 w-4" />
+          Mô phỏng What-If Sandbox
+        </Button>
+      </div>
+
+      {activeDeckTab === "CONTROL" && (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <Card className="xl:col-span-7">
           <CardHeader>
@@ -818,6 +1025,147 @@ export function ScadaWorkspaceClient({
           </CardContent>
         </Card>
       </div>
+      )}
+
+      {activeDeckTab === "PID" && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          <Card className="xl:col-span-6 border-cyan-500/35">
+            <CardHeader>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <CardTitle className="flex items-center gap-2">
+                  <Gauge className="h-5 w-5 text-cyan-500" />
+                  Bộ điều khiển Vòng kín PID Điều nhiệt (MTR-01 / VLV-01)
+                </CardTitle>
+                <Badge variant={snapshot.pid?.enabled ? "success" : "secondary"}>
+                  {snapshot.pid?.enabled ? "PID AUTO ACTIVE" : "MANUAL MODE"}
+                </Badge>
+              </div>
+              <CardDescription>
+                Tự động điều tiết độ mở Van làm mát VLV-01 &amp; tần số biến tần để hội tụ PV bám sát Setpoint SP.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl border p-3 bg-muted/20">
+                  <label className="text-[11px] font-bold uppercase text-muted-foreground">SP Nhiệt độ (°C)</label>
+                  <Input
+                    type="number"
+                    min={40}
+                    max={85}
+                    step="0.5"
+                    disabled={!canControl}
+                    value={pidSetpoint}
+                    onChange={(e) => setPidSetpoint(Number(e.target.value))}
+                    className="mt-1 font-mono font-bold"
+                  />
+                </div>
+                <div className="rounded-xl border p-3 bg-muted/20">
+                  <label className="text-[11px] font-bold uppercase text-muted-foreground">Hệ số Kp</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={10}
+                    step="0.1"
+                    disabled={!canControl}
+                    value={pidKp}
+                    onChange={(e) => setPidKp(Number(e.target.value))}
+                    className="mt-1 font-mono font-bold"
+                  />
+                </div>
+                <div className="rounded-xl border p-3 bg-muted/20">
+                  <label className="text-[11px] font-bold uppercase text-muted-foreground">Hệ số Ki</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={3}
+                    step="0.05"
+                    disabled={!canControl}
+                    value={pidKi}
+                    onChange={(e) => setPidKi(Number(e.target.value))}
+                    className="mt-1 font-mono font-bold"
+                  />
+                </div>
+                <div className="rounded-xl border p-3 bg-muted/20">
+                  <label className="text-[11px] font-bold uppercase text-muted-foreground">Hệ số Kd</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={5}
+                    step="0.1"
+                    disabled={!canControl}
+                    value={pidKd}
+                    onChange={(e) => setPidKd(Number(e.target.value))}
+                    className="mt-1 font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <Button
+                  disabled={!canControl || pidSaving}
+                  onClick={() => void applyPidConfig(true)}
+                  className="flex-1 font-bold"
+                >
+                  Bật &amp; Nạp thông số PID Auto
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={!canControl || pidSaving}
+                  onClick={() => void applyPidConfig(false)}
+                >
+                  Chuyển về Manual
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="xl:col-span-6">
+            <CardHeader>
+              <CardTitle>Giám sát Hội tụ Vòng kín Thời gian thực (1s Loop)</CardTitle>
+              <CardDescription>
+                Công thức rời rạc: CV(t) = 35 + Kp·(PV - SP) + Ki·∫e + Kd·ΔPV
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-xl border p-3 bg-muted/30">
+                  <span className="text-muted-foreground">Giá trị thực (PV)</span>
+                  <p className="text-xl font-extrabold font-mono text-cyan-400 mt-1">
+                    {snapshot.pid?.processValueC ?? motorTemp}°C
+                  </p>
+                </div>
+                <div className="rounded-xl border p-3 bg-muted/30">
+                  <span className="text-muted-foreground">Sai số (SP - PV)</span>
+                  <p className="text-xl font-extrabold font-mono text-amber-400 mt-1">
+                    {snapshot.pid?.errorSpMinusPv ?? 0}°C
+                  </p>
+                </div>
+                <div className="rounded-xl border p-3 bg-muted/30">
+                  <span className="text-muted-foreground">Tín hiệu ra (CV %)</span>
+                  <p className="text-xl font-extrabold font-mono text-emerald-500 mt-1">
+                    {snapshot.pid?.outputCvPct ?? 35}%
+                  </p>
+                </div>
+                <div className="rounded-xl border p-3 bg-muted/30">
+                  <span className="text-muted-foreground">Trạng thái hội tụ</span>
+                  <p className="mt-1.5">
+                    <Badge variant={snapshot.pid?.converged ? "success" : "warning"}>
+                      {snapshot.pid?.converged ? "ỔN ĐỊNH (±1.2°C)" : "ĐANG BÁM MỤC TIÊU"}
+                    </Badge>
+                  </p>
+                </div>
+              </div>
+              <div className="rounded-xl border p-3 text-xs font-mono text-muted-foreground flex flex-wrap justify-between gap-2 bg-muted/15">
+                <span>Integral Σe: {snapshot.pid?.integralTerm ?? 0}</span>
+                <span>Derivative ΔPV: {snapshot.pid?.derivativeTerm ?? 0}</span>
+                <span>Auto VFD Trim: {snapshot.pid?.autoFreqHz ?? 42} Hz</span>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {activeDeckTab === "WHATIF" && <WhatIfSandbox />}
 
       {/* 8 Devices Live Matrix with Vietnamese Metric Labels */}
       <Card>
@@ -825,11 +1173,16 @@ export function ScadaWorkspaceClient({
           <CardTitle className="flex items-center gap-2">
             <Activity className="h-5 w-5 text-primary" />
             Trạng thái 8 Thiết bị &amp; Cảm biến Công nghiệp Thời gian thực
+            {dvrMode === "REPLAY" && (
+              <Badge variant="warning" className="ml-2 text-[10px]">
+                DVR REPLAY @ {new Date(displayedSnapshot.timestamp).toLocaleTimeString("vi-VN")}
+              </Badge>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            {snapshot.devices.map((dev) => {
+            {displayedSnapshot.devices.map((dev) => {
               const isDanger = dev.status === "FAULT" || dev.status === "INTERLOCK_TRIPPED";
               const isWarn = dev.status === "WARNING";
               return (

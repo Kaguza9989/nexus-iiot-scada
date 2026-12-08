@@ -10,6 +10,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { loginSchema } from "@/lib/validations";
+import { appendSignedAuditLog } from "@/server/services/ledger.service";
 
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
@@ -31,14 +32,12 @@ export async function POST(req: NextRequest) {
     });
 
     if (!user || !user.isActive) {
-      await prisma.controlAuditLog.create({
-        data: {
-          actorEmail: parsed.data.email,
-          action: "AUTH_LOGIN_FAILED",
-          source: "OPERATOR_HMI",
-          ipAddress: ip,
-          severity: "WARN",
-        },
+      await appendSignedAuditLog({
+        actorEmail: parsed.data.email,
+        action: "AUTH_LOGIN_FAILED",
+        source: "OPERATOR_HMI",
+        ipAddress: ip,
+        severity: "WARN",
       });
       return NextResponse.json(
         { error: "Email hoặc mật khẩu vận hành không đúng." },
@@ -48,16 +47,14 @@ export async function POST(req: NextRequest) {
 
     const valid = await verifyPassword(parsed.data.password, user.passwordHash);
     if (!valid) {
-      await prisma.controlAuditLog.create({
-        data: {
-          actorId: user.id,
-          actorEmail: user.email,
-          actorRole: user.role,
-          action: "AUTH_LOGIN_FAILED",
-          source: "OPERATOR_HMI",
-          ipAddress: ip,
-          severity: "WARN",
-        },
+      await appendSignedAuditLog({
+        actorId: user.id,
+        actorEmail: user.email,
+        actorRole: user.role,
+        action: "AUTH_LOGIN_FAILED",
+        source: "OPERATOR_HMI",
+        ipAddress: ip,
+        severity: "WARN",
       });
       return NextResponse.json(
         { error: "Email hoặc mật khẩu vận hành không đúng." },
@@ -76,16 +73,14 @@ export async function POST(req: NextRequest) {
 
     const token = await signJwt(payload);
 
-    await prisma.controlAuditLog.create({
-      data: {
-        actorId: user.id,
-        actorEmail: user.email,
-        actorRole: user.role,
-        action: "AUTH_LOGIN_SUCCESS",
-        source: "OPERATOR_HMI",
-        ipAddress: ip,
-        severity: "INFO",
-      },
+    await appendSignedAuditLog({
+      actorId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: "AUTH_LOGIN_SUCCESS",
+      source: "OPERATOR_HMI",
+      ipAddress: ip,
+      severity: "INFO",
     });
 
     const response = NextResponse.json({ user: payload });

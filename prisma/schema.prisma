@@ -138,6 +138,9 @@ model ControlAuditLog {
   source            String   @default("OPERATOR_HMI") // OPERATOR_HMI | AUTO_INTERLOCK | ESP32_EDGE | MES_SEQUENCER
   ipAddress         String   @default("127.0.0.1")
   severity          String   @default("INFO") // INFO | WARN | CRITICAL
+  prevHash          String   @default("GENESIS")
+  currentHash       String   @default("")
+  hashTimestamp     String   @default("")
   createdAt         DateTime @default(now())
 
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
@@ -175,8 +178,11 @@ model WorkOrder {
   deviceCode     String
   title          String
   rootCause      String
-  spareParts     String    @default("Đang kiểm tra vật tư")
-  priority       String    @default("HIGH") // LOW | MEDIUM | HIGH | URGENT
+  spareParts      String    @default("Đang kiểm tra vật tư")
+  sparePartSku    String?
+  sparePartQty    Int       @default(1)
+  materialCostVnd Int       @default(0)
+  priority        String    @default("HIGH") // LOW | MEDIUM | HIGH | URGENT
   status         String    @default("PENDING") // PENDING | IN_PROGRESS | COMPLETED
   assigneeName   String    @default("KTV. Phạm Minh Tuấn")
   createdByEmail String
@@ -220,4 +226,35 @@ model ShiftHandover {
   signedAt          DateTime @default(now())
 
   @@index([signedAt])
+}
+
+model EnvironmentalLedger {
+  id                String   @id @default(cuid())
+  stationCode       String   @default("ENV-VSIP02")
+  phLevel           Float
+  wastewaterFlowLpm Float
+  pm25UgM3          Float
+  coPpm             Float
+  nh3Ppm            Float
+  qcvnCompliant     Boolean  @default(true)
+  prevHash          String
+  currentHash       String
+  sealedAtIso       String
+  createdAt         DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model SparePart {
+  id               String   @id @default(cuid())
+  sku              String   @unique
+  name             String
+  category         String
+  compatibleDevice String
+  stockQty         Int
+  minStock         Int
+  unit             String   @default("Cái")
+  unitCostVnd      Int
+  location         String
+  updatedAt        DateTime @updatedAt
 }

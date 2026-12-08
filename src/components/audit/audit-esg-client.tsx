@@ -1,10 +1,20 @@
 "use client";
 
 import * as React from "react";
-import { ClipboardCheck, Download, Printer, CheckCircle2, AlertTriangle } from "lucide-react";
+import {
+  ClipboardCheck,
+  Download,
+  Printer,
+  CheckCircle2,
+  AlertTriangle,
+  ShieldCheck,
+  Lock,
+  Loader2,
+} from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/providers";
 
 interface EsgRow {
   parameter: string;
@@ -27,16 +37,75 @@ interface AuditRow {
   source: string;
   ipAddress: string;
   severity: string;
+  prevHash?: string;
+  currentHash?: string;
   createdAt: string | Date;
+}
+
+interface EnvLedgerRow {
+  id: string;
+  stationCode: string;
+  phLevel: number;
+  wastewaterFlowLpm: number;
+  pm25UgM3: number;
+  coPpm: number;
+  nh3Ppm: number;
+  qcvnCompliant: boolean;
+  prevHash: string;
+  currentHash: string;
+  sealedAtIso: string;
+  createdAt: string | Date;
+}
+
+interface VerifyReport {
+  valid: boolean;
+  verifiedAt: string;
+  certificateTitle: string;
+  auditChain: { total: number; validCount: number; brokenId: string | null; latestHash: string };
+  envChain: { total: number; validCount: number; brokenId: string | null; latestHash: string };
 }
 
 export function AuditEsgClient({
   esg,
   logs,
+  envLedger,
+  userRole,
 }: {
   esg: EsgRow[];
   logs: AuditRow[];
+  envLedger: EnvLedgerRow[];
+  userRole: string;
 }) {
+  const { toast } = useToast();
+  const [verifying, setVerifying] = React.useState(false);
+  const [verifyReport, setVerifyReport] = React.useState<VerifyReport | null>(null);
+
+  const canVerify = userRole === "PLANT_DIRECTOR" || userRole === "SAFETY_AUDITOR";
+
+  async function handleVerifyLedger() {
+    if (!canVerify) {
+      toast("Chỉ Thanh tra An toàn (SAFETY_AUDITOR) hoặc Giám đốc mới được xác thực sổ cái.", "warning");
+      return;
+    }
+    setVerifying(true);
+    try {
+      const res = await fetch("/api/audit/verify", { method: "POST" });
+      const json = (await res.json()) as { report?: VerifyReport; error?: string };
+      if (!res.ok || !json.report) {
+        toast(json.error || "Không thể xác thực chuỗi hash.", "warning");
+        return;
+      }
+      setVerifyReport(json.report);
+      toast(
+        json.report.valid
+          ? "Xác thực SHA-256 thành công: Dữ liệu nguyên vẹn 100%!"
+          : "Phát hiện bất thường trong chuỗi Hash!",
+        json.report.valid ? "success" : "warning"
+      );
+    } finally {
+      setVerifying(false);
+    }
+  }
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -65,6 +134,108 @@ export function AuditEsgClient({
           </a>
         </div>
       </div>
+
+      {/* V4.0 SHA-256 Tamper-Proof Compliance Ledger */}
+      <Card className="border-emerald-500/35">
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-emerald-500">
+              <ShieldCheck className="h-5 w-5" />
+              Niêm phong SHA-256 &amp; Xác thực Toàn vẹn Sổ cái (Hash Chaining)
+            </CardTitle>
+            <CardDescription>
+              Mỗi bản ghi xả thải QCVN &amp; nhật ký SOE được băm liên kết <code className="font-mono">SHA256(prevHash + payload + timestamp)</code> chống sửa đổi hồi tố.
+            </CardDescription>
+          </div>
+          <Button
+            onClick={() => void handleVerifyLedger()}
+            disabled={!canVerify || verifying}
+            className="shrink-0 font-bold"
+          >
+            {verifying ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Lock className="h-4 w-4" />
+            )}
+            Xác thực Toàn vẹn Chuỗi Dữ liệu
+          </Button>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {!canVerify && (
+            <p className="text-xs text-muted-foreground">
+              Chức năng ký chứng thực kiểm định toàn vẹn dành cho vai trò <strong>Thanh tra An toàn (SAFETY_AUDITOR)</strong> hoặc <strong>Giám đốc Nhà máy</strong>.
+            </p>
+          )}
+
+          {verifyReport && (
+            <div
+              className={`rounded-2xl border-2 p-4 space-y-2 ${
+                verifyReport.valid
+                  ? "border-emerald-500/60 bg-emerald-500/10"
+                  : "border-rose-500/60 bg-rose-500/10"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className={`font-extrabold text-sm ${verifyReport.valid ? "text-emerald-500" : "text-rose-500"}`}>
+                  {verifyReport.certificateTitle}
+                </p>
+                <span className="text-[11px] font-mono text-muted-foreground">
+                  Kiểm định lúc: {new Date(verifyReport.verifiedAt).toLocaleString("vi-VN")}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
+                <div className="rounded-xl border bg-background/70 p-2.5">
+                  <p>Chuỗi Sổ cái Xả thải QCVN: <strong>{verifyReport.envChain.validCount}/{verifyReport.envChain.total} khối hợp lệ</strong></p>
+                  <p className="text-[11px] text-muted-foreground truncate">Root Hash: {verifyReport.envChain.latestHash}</p>
+                </div>
+                <div className="rounded-xl border bg-background/70 p-2.5">
+                  <p>Chuỗi Nhật ký Thao tác SOE: <strong>{verifyReport.auditChain.validCount}/{verifyReport.auditChain.total} khối hợp lệ</strong></p>
+                  <p className="text-[11px] text-muted-foreground truncate">Root Hash: {verifyReport.auditChain.latestHash}</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b uppercase text-muted-foreground">
+                  <th className="py-2.5 px-3">Thời điểm Niêm phong</th>
+                  <th className="py-2.5 px-3">pH Nước thải</th>
+                  <th className="py-2.5 px-3">Lưu lượng xả</th>
+                  <th className="py-2.5 px-3">PM2.5 / CO / NH3</th>
+                  <th className="py-2.5 px-3 text-center">QCVN 40</th>
+                  <th className="py-2.5 px-3">Mã băm SHA-256 (Rút gọn)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {envLedger.map((row) => (
+                  <tr key={row.id} className="hover:bg-muted/40">
+                    <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                      {new Date(row.sealedAtIso).toLocaleString("vi-VN")}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono font-bold text-cyan-400">
+                      {row.phLevel.toFixed(2)} pH
+                    </td>
+                    <td className="py-2.5 px-3 font-mono">{row.wastewaterFlowLpm.toFixed(1)} L/p</td>
+                    <td className="py-2.5 px-3 font-mono text-muted-foreground">
+                      {row.pm25UgM3} µg/m³ • {row.coPpm} / {row.nh3Ppm} ppm
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <Badge variant={row.qcvnCompliant ? "success" : "destructive"} className="text-[10px]">
+                        {row.qcvnCompliant ? "ĐẠT" : "VƯỢT"}
+                      </Badge>
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px] text-emerald-500">
+                      #{row.currentHash.slice(0, 14)}…
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* ESG QCVN Table */}
       <Card>
@@ -139,6 +310,7 @@ export function AuditEsgClient({
                   <th className="py-3 px-3">Lệnh thực thi</th>
                   <th className="py-3 px-3">Thiết bị</th>
                   <th className="py-3 px-3">Thông số mới</th>
+                  <th className="py-3 px-3">SHA-256 Seal</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -173,6 +345,9 @@ export function AuditEsgClient({
                     <td className="py-2.5 px-3 font-mono">{l.targetDeviceCode || "—"}</td>
                     <td className="py-2.5 px-3 font-mono text-muted-foreground max-w-xs truncate">
                       {l.newStateJson || "—"}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px] text-emerald-500 whitespace-nowrap">
+                      {l.currentHash ? `#${l.currentHash.slice(0, 12)}…` : "LEGACY"}
                     </td>
                   </tr>
                 ))}

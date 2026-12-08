@@ -1,7 +1,11 @@
 import { prisma } from "@/lib/prisma";
-import { safeJsonParse } from "@/lib/utils";
+import { QCVN_THRESHOLDS, safeJsonParse } from "@/lib/utils";
 import { findRecipe, type BatchRecipe } from "@/lib/recipes";
 import type { SessionPayload } from "@/lib/auth";
+import {
+  appendEnvironmentalLedger,
+  appendSignedAuditLog,
+} from "@/server/services/ledger.service";
 
 export interface DeviceControlState {
   powerOn?: boolean;
@@ -96,6 +100,56 @@ export interface ActiveBatchState {
   startedAt: string;
 }
 
+export interface PidState {
+  enabled: boolean;
+  setpointTempC: number;
+  processValueC: number;
+  errorSpMinusPv: number;
+  kp: number;
+  ki: number;
+  kd: number;
+  integralTerm: number;
+  derivativeTerm: number;
+  outputCvPct: number;
+  autoFreqHz: number;
+  converged: boolean;
+}
+
+export interface WhatIfTrajectoryPoint {
+  cycle: number;
+  temperatureC: number;
+  valvePct: number;
+  vibrationMmS: number;
+  totalKw: number;
+}
+
+export interface WhatIfResult {
+  peakMotorTempC: number;
+  peakVibrationMmS: number;
+  peakCurrentAmp: number;
+  steadyStateTempC: number;
+  interlockRiskPct: number;
+  wouldTripInterlock: boolean;
+  estimatedTripCycle: number | null;
+  additionalEnergyKwh: number;
+  additionalCostVnd: number;
+  trajectory: WhatIfTrajectoryPoint[];
+  recommendations: string[];
+}
+
+export interface UnsTagNode {
+  id: string;
+  name: string;
+  level: "ENTERPRISE" | "SITE" | "AREA" | "LINE" | "ASSET" | "TAG";
+  opcUaNodeId: string;
+  sparkplugTopic: string;
+  value?: string | number | boolean | null;
+  unit?: string;
+  quality: "GOOD" | "UNCERTAIN" | "BAD";
+  updatedAt: string;
+  children?: UnsTagNode[];
+}
+
 export interface PlantSnapshot {
   timestamp: string;
   eStopActive: boolean;
@@ -107,6 +161,7 @@ export interface PlantSnapshot {
   energy: EnergySnapshotState;
   activeBatch: ActiveBatchState | null;
   shiftAvailabilityPct: number;
+  pid: PidState;
 }
 
 interface CachedRule {
@@ -171,6 +226,26 @@ class HybridPlantEngine {
   private lastBatchStageApplied = -1;
   private batchPeakTempC = 0;
   private batchHoldDurationSec = 0;
+
+  // V4.0 PID Closed-Loop Controller State
+  private lastPidPv = 62.4;
+  private pidState: PidState = {
+    enabled: false,
+    setpointTempC: 60.0,
+    processValueC: 62.4,
+    errorSpMinusPv: -2.4,
+    kp: 2.8,
+    ki: 0.35,
+    kd: 0.9,
+    integralTerm: 0,
+    derivativeTerm: 0,
+    outputCvPct: 35,
+    autoFreqHz: 42,
+    converged: false,
+  };
+
+  // V4.0 Historian DVR Ring Buffer (max 120s snapshots)
+  private historyBuffer: PlantSnapshot[] = [];
 
   async ensureInitialized() {
     if (this.initialized) return;
@@ -301,6 +376,42 @@ class HybridPlantEngine {
         };
       }
     }
+
+    this.preWarmHistoryBuffer();
+  }
+
+  private preWarmHistoryBuffer() {
+    if (this.historyBuffer.length > 0 || this.devices.size === 0) return;
+    const baseSnap = this.getSnapshot();
+    const nowMs = Date.now();
+    for (let i = 59; i >= 0; i--) {
+      const ts = new Date(nowMs - i * 1000).toISOString();
+      const wave = Math.sin(i * 0.25);
+      const cloned: PlantSnapshot = {
+        ...JSON.parse(JSON.stringify(baseSnap)),
+        timestamp: ts,
+      };
+      const mtr = cloned.devices.find((d) => d.deviceCode === "MTR-01");
+      if (mtr && mtr.controlState.powerOn) {
+        mtr.metrics.temperatureC = this.round((mtr.metrics.temperatureC ?? 62.4) + wave * 1.1, 1);
+        mtr.metrics.rpm = Math.round((mtr.metrics.rpm ?? 1260) + wave * 14);
+        mtr.metrics.vibrationMmS = this.round(Math.max(0.2, (mtr.metrics.vibrationMmS ?? 2.25) + wave * 0.12), 2);
+      }
+      const pmp = cloned.devices.find((d) => d.deviceCode === "PMP-01");
+      if (pmp && pmp.controlState.powerOn) {
+        pmp.metrics.pressureBar = this.round((pmp.metrics.pressureBar ?? 4.85) + wave * 0.14, 2);
+        pmp.metrics.tankLevelPct = this.round(Math.max(15, Math.min(92, (pmp.metrics.tankLevelPct ?? 66) + wave * 1.2)), 1);
+      }
+      this.historyBuffer.push(cloned);
+    }
+  }
+
+  private recordHistoryFrame() {
+    const snapCopy = JSON.parse(JSON.stringify(this.getSnapshot())) as PlantSnapshot;
+    this.historyBuffer.push(snapCopy);
+    if (this.historyBuffer.length > 120) {
+      this.historyBuffer.shift();
+    }
   }
 
   async reloadRules() {
@@ -376,6 +487,7 @@ class HybridPlantEngine {
       energy: this.energy,
       activeBatch: this.activeBatch,
       shiftAvailabilityPct: this.getShiftAvailabilityPct(),
+      pid: { ...this.pidState },
     };
   }
 
@@ -531,21 +643,19 @@ class HybridPlantEngine {
           completedAt: new Date(),
         },
       });
-      await prisma.controlAuditLog.create({
-        data: {
-          actorEmail: "MES_BATCH_SEQUENCER",
-          actorRole: "SYSTEM",
-          action: "MES_BATCH_COMPLETED",
-          targetDeviceCode: "ZONE_A_LINE",
-          newStateJson: JSON.stringify({
-            batchCode: this.activeBatch.batchCode,
-            lotNumber: this.activeBatch.lotNumber,
-            haccpStatus,
-            peakTempC: this.batchPeakTempC,
-          }),
-          source: "MES_SEQUENCER",
-          severity: "INFO",
-        },
+      await appendSignedAuditLog({
+        actorEmail: "MES_BATCH_SEQUENCER",
+        actorRole: "SYSTEM",
+        action: "MES_BATCH_COMPLETED",
+        targetDeviceCode: "ZONE_A_LINE",
+        newStateJson: JSON.stringify({
+          batchCode: this.activeBatch.batchCode,
+          lotNumber: this.activeBatch.lotNumber,
+          haccpStatus,
+          peakTempC: this.batchPeakTempC,
+        }),
+        source: "MES_SEQUENCER",
+        severity: "INFO",
       });
       this.activeBatch = null;
       this.activeRecipeObj = null;
@@ -575,11 +685,68 @@ class HybridPlantEngine {
     // Advance MES Batch Sequencer if active
     await this.advanceBatchSequencer();
 
-    // --- ZONE A PHYSICS SIMULATION ---
+    // --- ZONE A PHYSICS SIMULATION & PID CLOSED-LOOP ---
     const motor = this.devices.get("MTR-01");
     const valve = this.devices.get("VLV-01");
     const pump = this.devices.get("PMP-01");
     const fan = this.devices.get("FAN-01");
+
+    const currentMotorTemp = motor?.metrics.temperatureC ?? 62.4;
+    if (
+      this.pidState.enabled &&
+      !this.eStopActive &&
+      !this.activeBatch &&
+      motor?.controlState.powerOn &&
+      !motor.lotoLocked &&
+      valve &&
+      !valve.lotoLocked
+    ) {
+      const sp = this.pidState.setpointTempC;
+      const pv = currentMotorTemp;
+      const errCool = pv - sp; // > 0 means hotter than SP -> open cooling valve
+      const nextIntegral = this.round(
+        Math.max(-45, Math.min(45, this.pidState.integralTerm + errCool)),
+        2
+      );
+      const deriv = this.round(pv - this.lastPidPv, 2);
+      this.lastPidPv = pv;
+
+      const rawCv =
+        35 +
+        this.pidState.kp * errCool +
+        this.pidState.ki * nextIntegral +
+        this.pidState.kd * deriv;
+      const cv = this.round(Math.max(5, Math.min(100, rawCv)), 1);
+      const roundedValve = Math.round(cv);
+
+      valve.controlState = { valvePercent: roundedValve };
+      valve.metrics = { valveOpenPct: roundedValve };
+      valve.status = roundedValve > 0 ? "RUNNING" : "STOPPED";
+
+      const autoFreq = Math.round(Math.max(34, Math.min(48, 42 - errCool * 0.45)));
+      motor.controlState = { ...motor.controlState, frequencyHz: autoFreq };
+
+      this.pidState = {
+        ...this.pidState,
+        processValueC: this.round(pv, 1),
+        errorSpMinusPv: this.round(sp - pv, 2),
+        integralTerm: nextIntegral,
+        derivativeTerm: deriv,
+        outputCvPct: cv,
+        autoFreqHz: autoFreq,
+        converged: Math.abs(sp - pv) <= 1.2,
+      };
+    } else {
+      this.lastPidPv = currentMotorTemp;
+      this.pidState = {
+        ...this.pidState,
+        processValueC: this.round(currentMotorTemp, 1),
+        errorSpMinusPv: this.round(this.pidState.setpointTempC - currentMotorTemp, 2),
+        outputCvPct: valve?.controlState.valvePercent ?? 35,
+        autoFreqHz: motor?.controlState.frequencyHz ?? 0,
+        converged: Math.abs(this.pidState.setpointTempC - currentMotorTemp) <= 1.2,
+      };
+    }
 
     const valvePct = valve?.controlState.valvePercent ?? 35;
 
@@ -771,6 +938,30 @@ class HybridPlantEngine {
       });
     }
 
+    if (this.tickCount % 15 === 0 && ww && pm25 && gas) {
+      const ph = ww.metrics.phLevel ?? 7.12;
+      const pm = pm25.metrics.pm25UgM3 ?? 24.5;
+      const co = gas.metrics.coPpm ?? 8.2;
+      const nh3 = gas.metrics.nh3Ppm ?? 4.1;
+      const compliant =
+        ph >= QCVN_THRESHOLDS.phMin &&
+        ph <= QCVN_THRESHOLDS.phMax &&
+        pm <= QCVN_THRESHOLDS.pm25Max &&
+        co <= QCVN_THRESHOLDS.coMax &&
+        nh3 <= QCVN_THRESHOLDS.nh3Max;
+
+      await appendEnvironmentalLedger({
+        stationCode: "ENV-VSIP02",
+        phLevel: ph,
+        wastewaterFlowLpm: ww.metrics.wastewaterFlowLpm ?? 52.0,
+        pm25UgM3: pm,
+        coPpm: co,
+        nh3Ppm: nh3,
+        qcvnCompliant: compliant,
+      });
+    }
+
+    this.recordHistoryFrame();
     this.broadcast();
   }
 
@@ -875,17 +1066,15 @@ class HybridPlantEngine {
       },
     });
 
-    await prisma.controlAuditLog.create({
-      data: {
-        actorEmail: "AUTO_INTERLOCK_ENGINE",
-        actorRole: "SYSTEM",
-        action: `AUTO_${targetAction}`,
-        targetDeviceCode,
-        previousStateJson: JSON.stringify(prevState),
-        newStateJson: JSON.stringify(dev.controlState),
-        source: "AUTO_INTERLOCK",
-        severity: "CRITICAL",
-      },
+    await appendSignedAuditLog({
+      actorEmail: "AUTO_INTERLOCK_ENGINE",
+      actorRole: "SYSTEM",
+      action: `AUTO_${targetAction}`,
+      targetDeviceCode,
+      previousStateJson: JSON.stringify(prevState),
+      newStateJson: JSON.stringify(dev.controlState),
+      source: "AUTO_INTERLOCK",
+      severity: "CRITICAL",
     });
 
     return `${targetAction} trên ${targetDeviceCode}`;
@@ -1028,18 +1217,16 @@ class HybridPlantEngine {
       tariffType,
       estimatedCostVnd: Math.round(this.cumulativeKwh * rate),
     };
-    await prisma.controlAuditLog.create({
-      data: {
-        actorId: actor.userId,
-        actorEmail: actor.email,
-        actorRole: actor.role,
-        action: `SET_EVN_TARIFF_${tariffType}`,
-        targetDeviceCode: "EMS_METER",
-        newStateJson: JSON.stringify({ tariffType, rateVndPerKwh: rate }),
-        source: "OPERATOR_HMI",
-        ipAddress,
-        severity: "INFO",
-      },
+    await appendSignedAuditLog({
+      actorId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: `SET_EVN_TARIFF_${tariffType}`,
+      targetDeviceCode: "EMS_METER",
+      newStateJson: JSON.stringify({ tariffType, rateVndPerKwh: rate }),
+      source: "OPERATOR_HMI",
+      ipAddress,
+      severity: "INFO",
     });
     this.broadcast();
     return this.energy;
@@ -1129,18 +1316,16 @@ class HybridPlantEngine {
       startedAt: created.startedAt.toISOString(),
     };
 
-    await prisma.controlAuditLog.create({
-      data: {
-        actorId: actor.userId,
-        actorEmail: actor.email,
-        actorRole: actor.role,
-        action: "MES_BATCH_STARTED",
-        targetDeviceCode: "ZONE_A_LINE",
-        newStateJson: JSON.stringify({ batchCode, lotNumber, recipeName: recipe.recipeName }),
-        source: "MES_SEQUENCER",
-        ipAddress,
-        severity: "INFO",
-      },
+    await appendSignedAuditLog({
+      actorId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: "MES_BATCH_STARTED",
+      targetDeviceCode: "ZONE_A_LINE",
+      newStateJson: JSON.stringify({ batchCode, lotNumber, recipeName: recipe.recipeName }),
+      source: "MES_SEQUENCER",
+      ipAddress,
+      severity: "INFO",
     });
 
     this.broadcast();
@@ -1163,18 +1348,16 @@ class HybridPlantEngine {
         haccpNote: "Mẻ bị hủy thủ công bởi Kỹ sư — Cách ly lô (HOLD) để QA đánh giá.",
       },
     });
-    await prisma.controlAuditLog.create({
-      data: {
-        actorId: actor.userId,
-        actorEmail: actor.email,
-        actorRole: actor.role,
-        action: "MES_BATCH_ABORTED",
-        targetDeviceCode: "ZONE_A_LINE",
-        newStateJson: JSON.stringify({ batchCode: aborted.batchCode, lotNumber: aborted.lotNumber }),
-        source: "OPERATOR_HMI",
-        ipAddress,
-        severity: "WARN",
-      },
+    await appendSignedAuditLog({
+      actorId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: "MES_BATCH_ABORTED",
+      targetDeviceCode: "ZONE_A_LINE",
+      newStateJson: JSON.stringify({ batchCode: aborted.batchCode, lotNumber: aborted.lotNumber }),
+      source: "OPERATOR_HMI",
+      ipAddress,
+      severity: "WARN",
     });
     this.activeBatch = null;
     this.activeRecipeObj = null;
@@ -1252,18 +1435,16 @@ class HybridPlantEngine {
         },
       });
 
-      await prisma.controlAuditLog.create({
-        data: {
-          actorId: actor.userId,
-          actorEmail: actor.email,
-          actorRole: actor.role,
-          action: "LOTO_APPLIED",
-          targetDeviceCode: dev.deviceCode,
-          newStateJson: JSON.stringify({ lotoLocked: true, reason: cleanReason, lockedBy: actor.fullName }),
-          source: "OPERATOR_HMI",
-          ipAddress,
-          severity: "WARN",
-        },
+      await appendSignedAuditLog({
+        actorId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: "LOTO_APPLIED",
+        targetDeviceCode: dev.deviceCode,
+        newStateJson: JSON.stringify({ lotoLocked: true, reason: cleanReason, lockedBy: actor.fullName }),
+        source: "OPERATOR_HMI",
+        ipAddress,
+        severity: "WARN",
       });
     } else {
       dev.lotoLocked = false;
@@ -1281,18 +1462,16 @@ class HybridPlantEngine {
         },
       });
 
-      await prisma.controlAuditLog.create({
-        data: {
-          actorId: actor.userId,
-          actorEmail: actor.email,
-          actorRole: actor.role,
-          action: "LOTO_RELEASED",
-          targetDeviceCode: dev.deviceCode,
-          newStateJson: JSON.stringify({ lotoLocked: false, releasedBy: actor.fullName }),
-          source: "OPERATOR_HMI",
-          ipAddress,
-          severity: "INFO",
-        },
+      await appendSignedAuditLog({
+        actorId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: "LOTO_RELEASED",
+        targetDeviceCode: dev.deviceCode,
+        newStateJson: JSON.stringify({ lotoLocked: false, releasedBy: actor.fullName }),
+        source: "OPERATOR_HMI",
+        ipAddress,
+        severity: "INFO",
       });
     }
 
@@ -1358,19 +1537,17 @@ class HybridPlantEngine {
       },
     });
 
-    await prisma.controlAuditLog.create({
-      data: {
-        actorId: actor.userId,
-        actorEmail: actor.email,
-        actorRole: actor.role,
-        action: `SET_${dev.deviceCode}`,
-        targetDeviceCode: dev.deviceCode,
-        previousStateJson: JSON.stringify(prevState),
-        newStateJson: JSON.stringify(nextState),
-        source: "OPERATOR_HMI",
-        ipAddress,
-        severity: "INFO",
-      },
+    await appendSignedAuditLog({
+      actorId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: `SET_${dev.deviceCode}`,
+      targetDeviceCode: dev.deviceCode,
+      previousStateJson: JSON.stringify(prevState),
+      newStateJson: JSON.stringify(nextState),
+      source: "OPERATOR_HMI",
+      ipAddress,
+      severity: "INFO",
     });
 
     this.broadcast();
@@ -1420,17 +1597,15 @@ class HybridPlantEngine {
       });
       await this.reloadAlarms();
 
-      await prisma.controlAuditLog.create({
-        data: {
-          actorId: actor.userId,
-          actorEmail: actor.email,
-          actorRole: actor.role,
-          action: "FAULT_INJECTION_CLEARED",
-          targetDeviceCode: "ALL_ZONES",
-          source: "OPERATOR_HMI",
-          ipAddress,
-          severity: "INFO",
-        },
+      await appendSignedAuditLog({
+        actorId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: "FAULT_INJECTION_CLEARED",
+        targetDeviceCode: "ALL_ZONES",
+        source: "OPERATOR_HMI",
+        ipAddress,
+        severity: "INFO",
       });
 
       this.broadcast();
@@ -1473,17 +1648,15 @@ class HybridPlantEngine {
       }
     }
 
-    await prisma.controlAuditLog.create({
-      data: {
-        actorId: actor.userId,
-        actorEmail: actor.email,
-        actorRole: actor.role,
-        action: `FAULT_INJECT_${faultType}`,
-        targetDeviceCode: faultType === "TOXIC_GAS_LEAK" ? "ENV-GAS" : "MTR-01",
-        source: "OPERATOR_HMI",
-        ipAddress,
-        severity: "WARN",
-      },
+    await appendSignedAuditLog({
+      actorId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: `FAULT_INJECT_${faultType}`,
+      targetDeviceCode: faultType === "TOXIC_GAS_LEAK" ? "ENV-GAS" : "MTR-01",
+      source: "OPERATOR_HMI",
+      ipAddress,
+      severity: "WARN",
     });
 
     const evalRes = await this.evaluateRulesAndInterlocks(`FAULT_INJECTION:${faultType}`);
@@ -1583,17 +1756,15 @@ class HybridPlantEngine {
         });
       }
 
-      await prisma.controlAuditLog.create({
-        data: {
-          actorId: actor.userId,
-          actorEmail: actor.email,
-          actorRole: actor.role,
-          action: "E_STOP_TRIGGERED",
-          targetDeviceCode: "ZONE_A_ALL",
-          source: "OPERATOR_HMI",
-          ipAddress,
-          severity: "CRITICAL",
-        },
+      await appendSignedAuditLog({
+        actorId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: "E_STOP_TRIGGERED",
+        targetDeviceCode: "ZONE_A_ALL",
+        source: "OPERATOR_HMI",
+        ipAddress,
+        severity: "CRITICAL",
       });
     } else {
       this.eStopActive = false;
@@ -1609,17 +1780,15 @@ class HybridPlantEngine {
           });
         }
       }
-      await prisma.controlAuditLog.create({
-        data: {
-          actorId: actor.userId,
-          actorEmail: actor.email,
-          actorRole: actor.role,
-          action: "E_STOP_RESET",
-          targetDeviceCode: "ZONE_A_ALL",
-          source: "OPERATOR_HMI",
-          ipAddress,
-          severity: "WARN",
-        },
+      await appendSignedAuditLog({
+        actorId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: "E_STOP_RESET",
+        targetDeviceCode: "ZONE_A_ALL",
+        source: "OPERATOR_HMI",
+        ipAddress,
+        severity: "WARN",
       });
     }
 
@@ -1689,17 +1858,15 @@ class HybridPlantEngine {
       },
     });
 
-    await prisma.controlAuditLog.create({
-      data: {
-        actorEmail: `ESP32:${dbDev.deviceCode}`,
-        actorRole: "EDGE_DEVICE",
-        action: "HARDWARE_TELEMETRY_INGEST",
-        targetDeviceCode: dbDev.deviceCode,
-        newStateJson: JSON.stringify(mergedMetrics),
-        source: "ESP32_EDGE",
-        ipAddress,
-        severity: "INFO",
-      },
+    await appendSignedAuditLog({
+      actorEmail: `ESP32:${dbDev.deviceCode}`,
+      actorRole: "EDGE_DEVICE",
+      action: "HARDWARE_TELEMETRY_INGEST",
+      targetDeviceCode: dbDev.deviceCode,
+      newStateJson: JSON.stringify(mergedMetrics),
+      source: "ESP32_EDGE",
+      ipAddress,
+      severity: "INFO",
     });
 
     const interlock = await this.evaluateRulesAndInterlocks(`ESP32:${dbDev.deviceCode}`);
@@ -1710,6 +1877,379 @@ class HybridPlantEngine {
       metrics: mergedMetrics,
       controlState: memDev?.controlState || safeJsonParse(dbDev.controlStateJson, {}),
       interlock,
+    };
+  }
+
+  async updatePidConfig(
+    cfg: { enabled: boolean; setpointTempC: number; kp: number; ki: number; kd: number },
+    actor: SessionPayload,
+    ipAddress: string
+  ) {
+    await this.ensureInitialized();
+    const motor = this.devices.get("MTR-01");
+    const valve = this.devices.get("VLV-01");
+    if (cfg.enabled && (motor?.lotoLocked || valve?.lotoLocked)) {
+      throw new Error(
+        "BAD_REQUEST: Không thể bật vòng kín PID Auto khi MTR-01 hoặc VLV-01 đang bị khóa LOTO."
+      );
+    }
+    this.pidState = {
+      ...this.pidState,
+      enabled: cfg.enabled,
+      setpointTempC: cfg.setpointTempC,
+      kp: cfg.kp,
+      ki: cfg.ki,
+      kd: cfg.kd,
+      integralTerm: cfg.enabled ? this.pidState.integralTerm : 0,
+    };
+
+    await appendSignedAuditLog({
+      actorId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: cfg.enabled ? "PID_LOOP_ENABLED" : "PID_LOOP_MANUAL",
+      targetDeviceCode: "MTR-01/VLV-01",
+      newStateJson: JSON.stringify(cfg),
+      source: "OPERATOR_HMI",
+      ipAddress,
+      severity: "INFO",
+    });
+
+    this.broadcast();
+    return { ...this.pidState };
+  }
+
+  async getHistorySnapshots() {
+    await this.ensureInitialized();
+    return this.historyBuffer;
+  }
+
+  async runWhatIfSimulation(params: {
+    productionLoadPct: number;
+    ambientTempC: number;
+    valveOverridePct?: number;
+    usePidAuto: boolean;
+    tariffType: "NORMAL" | "PEAK";
+  }): Promise<WhatIfResult> {
+    await this.ensureInitialized();
+    const motor = this.devices.get("MTR-01");
+    const valve = this.devices.get("VLV-01");
+
+    const baseFreq = motor?.controlState.frequencyHz ?? 42;
+    const simFreq = Math.min(60, Math.max(20, (baseFreq * params.productionLoadPct) / 100));
+    let simTemp = motor?.metrics.temperatureC ?? 62.4;
+    let simValve = params.valveOverridePct ?? valve?.controlState.valvePercent ?? 35;
+    let integral = 0;
+    let prevPv = simTemp;
+
+    let peakTemp = simTemp;
+    let peakVib = 0;
+    let peakAmp = 0;
+    let tripCycle: number | null = null;
+    let simKwhTotal = 0;
+    const baseKw = this.energy.totalKw || 40;
+    const trajectory: WhatIfTrajectoryPoint[] = [];
+
+    const ambientOffset = (params.ambientTempC - 28) * 0.65;
+    const sp = this.pidState.setpointTempC;
+
+    for (let c = 1; c <= 60; c++) {
+      if (params.usePidAuto) {
+        const errCool = simTemp - sp;
+        integral = Math.max(-45, Math.min(45, integral + errCool));
+        const deriv = simTemp - prevPv;
+        prevPv = simTemp;
+        simValve = Math.max(
+          10,
+          Math.min(100, 35 + this.pidState.kp * errCool + this.pidState.ki * integral + this.pidState.kd * deriv)
+        );
+      }
+      const coolingEffect = (simValve / 100) * 20;
+      const targetTemp = 46 + (simFreq / 60) * 34 + ambientOffset - coolingEffect;
+      simTemp = simTemp + (targetTemp - simTemp) * 0.28;
+      const simVib = 1.4 + (simFreq / 60) * 1.9 + (simTemp > 88 ? 1.8 : 0);
+      const simAmp = 3.5 + (simFreq / 60) * 14 + (params.productionLoadPct > 110 ? 2.1 : 0);
+      const simKw = baseKw * (params.productionLoadPct / 100) + Math.max(0, params.ambientTempC - 28) * 0.25;
+      simKwhTotal += simKw / 60; // 1-minute equivalent load projection per cycle
+
+      if (simTemp > peakTemp) peakTemp = simTemp;
+      if (simVib > peakVib) peakVib = simVib;
+      if (simAmp > peakAmp) peakAmp = simAmp;
+      if (tripCycle === null && simTemp >= 95) {
+        tripCycle = c;
+      }
+
+      trajectory.push({
+        cycle: c,
+        temperatureC: this.round(simTemp, 1),
+        valvePct: Math.round(simValve),
+        vibrationMmS: this.round(simVib, 2),
+        totalKw: this.round(simKw, 2),
+      });
+    }
+
+    const baseKwh = baseKw; // 1h projection
+    const additionalEnergyKwh = this.round(Math.max(0, simKwhTotal - baseKwh), 2);
+    const evnRate = params.tariffType === "PEAK" ? 3398 : 1833;
+    const additionalCostVnd = Math.round(additionalEnergyKwh * evnRate);
+
+    const riskRaw = Math.max(
+      2,
+      Math.min(99, Math.round(((peakTemp - 65) / 30) * 85 + (params.usePidAuto ? -15 : 10)))
+    );
+
+    const recommendations: string[] = [];
+    if (tripCycle !== null) {
+      recommendations.push(
+        `CẢNH BÁO ĐỎ: Nhiệt độ đạt ${this.round(peakTemp, 1)}°C ở chu kỳ ${tripCycle}, kích hoạt Auto-Interlock cắt tải MTR-01!`
+      );
+    }
+    if (!params.usePidAuto && peakTemp > 82) {
+      recommendations.push(
+        `Nên bật chế độ Vòng kín PID Auto hoặc nâng độ mở Van làm mát VLV-01 lên ≥ ${Math.min(100, Math.round(simValve + 25))}% trước khi tăng tải.`
+      );
+    } else if (params.usePidAuto) {
+      recommendations.push(
+        `PID Auto tự động nâng Van làm mát VLV-01 lên ${Math.round(simValve)}% giúp giữ nhiệt độ đỉnh ở ${this.round(peakTemp, 1)}°C.`
+      );
+    }
+    if (params.tariffType === "PEAK" && params.productionLoadPct > 105) {
+      recommendations.push(
+        `Đang áp dụng biểu giá EVN Cao điểm (3.398 đ/kWh): dời lịch chạy mẻ UHT/CIP sang khung giờ Bình thường giúp tiết kiệm ~${Math.round(additionalCostVnd * 0.46).toLocaleString("vi-VN")} đ/giờ.`
+      );
+    }
+    if (recommendations.length === 0) {
+      recommendations.push("Kịch bản vận hành nằm trong vùng an toàn nhiệt & cơ khí (ISO 10816 Zone A/B).");
+    }
+
+    return {
+      peakMotorTempC: this.round(peakTemp, 1),
+      peakVibrationMmS: this.round(peakVib, 2),
+      peakCurrentAmp: this.round(peakAmp, 1),
+      steadyStateTempC: this.round(simTemp, 1),
+      interlockRiskPct: riskRaw,
+      wouldTripInterlock: tripCycle !== null,
+      estimatedTripCycle: tripCycle,
+      additionalEnergyKwh,
+      additionalCostVnd,
+      trajectory,
+      recommendations,
+    };
+  }
+
+  async getIsa95UnsTree() {
+    await this.ensureInitialized();
+    const nowIso = new Date().toISOString();
+
+    const makeQuality = (dev?: DeviceSnapshotItem): "GOOD" | "UNCERTAIN" | "BAD" => {
+      if (!dev || !dev.isOnline) return "BAD";
+      if (dev.status === "FAULT" || dev.status === "INTERLOCK_TRIPPED" || dev.lotoLocked) return "UNCERTAIN";
+      return "GOOD";
+    };
+
+    const mtr = this.devices.get("MTR-01");
+    const pmp = this.devices.get("PMP-01");
+    const vlv = this.devices.get("VLV-01");
+    const fan = this.devices.get("FAN-01");
+    const pm = this.devices.get("ENV-PM25");
+    const gas = this.devices.get("ENV-GAS");
+    const cold = this.devices.get("ENV-COLD");
+    const ww = this.devices.get("ENV-WW");
+
+    const tag = (
+      area: string,
+      asset: string,
+      tagName: string,
+      value: string | number | boolean | undefined,
+      unit: string,
+      quality: "GOOD" | "UNCERTAIN" | "BAD"
+    ): UnsTagNode => ({
+      id: `${area}/${asset}/${tagName}`,
+      name: tagName,
+      level: "TAG",
+      opcUaNodeId: `ns=2;s=VSIP02.${area}.${asset}.${tagName}`,
+      sparkplugTopic: `spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/${area}_${asset}/${tagName}`,
+      value: value ?? null,
+      unit,
+      quality,
+      updatedAt: nowIso,
+    });
+
+    const tree: UnsTagNode = {
+      id: "VSIP_CORP",
+      name: "VSIP_CORP (Enterprise)",
+      level: "ENTERPRISE",
+      opcUaNodeId: "ns=2;s=VSIP_CORP",
+      sparkplugTopic: "spBv1.0/VSIP_CORP/#",
+      quality: "GOOD",
+      updatedAt: nowIso,
+      children: [
+        {
+          id: "VSIP_CORP/BINH_DUONG_SITE02",
+          name: "BINH_DUONG_SITE02 (Nhà máy VSIP-02)",
+          level: "SITE",
+          opcUaNodeId: "ns=2;s=VSIP02",
+          sparkplugTopic: "spBv1.0/VSIP_CORP/NDATA/BINH_DUONG_SITE02",
+          quality: this.eStopActive ? "UNCERTAIN" : "GOOD",
+          updatedAt: nowIso,
+          children: [
+            {
+              id: "PASTEURIZATION_AREA",
+              name: "PASTEURIZATION_AREA (Phân khu A - Động lực)",
+              level: "AREA",
+              opcUaNodeId: "ns=2;s=VSIP02.PASTEURIZATION_AREA",
+              sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/PASTEURIZATION_AREA/#",
+              quality: this.eStopActive ? "UNCERTAIN" : "GOOD",
+              updatedAt: nowIso,
+              children: [
+                {
+                  id: "LINE_01",
+                  name: "LINE_01 (Dây chuyền Thanh trùng #1)",
+                  level: "LINE",
+                  opcUaNodeId: "ns=2;s=VSIP02.PASTEURIZATION_AREA.LINE_01",
+                  sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/LINE_01/#",
+                  quality: "GOOD",
+                  updatedAt: nowIso,
+                  children: [
+                    {
+                      id: "MTR-01",
+                      name: "MTR01 (Động cơ Biến tần VFD)",
+                      level: "ASSET",
+                      opcUaNodeId: "ns=2;s=VSIP02.PASTEURIZATION_AREA.LINE_01.MTR01",
+                      sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/MTR01",
+                      quality: makeQuality(mtr),
+                      updatedAt: nowIso,
+                      children: [
+                        tag("LINE_01", "MTR01", "Temperature_PV", mtr?.metrics.temperatureC, "°C", makeQuality(mtr)),
+                        tag("LINE_01", "MTR01", "Speed_RPM", mtr?.metrics.rpm, "RPM", makeQuality(mtr)),
+                        tag("LINE_01", "MTR01", "Vibration_RMS", mtr?.metrics.vibrationMmS, "mm/s", makeQuality(mtr)),
+                        tag("LINE_01", "MTR01", "Frequency_SP", mtr?.controlState.frequencyHz, "Hz", makeQuality(mtr)),
+                        tag("LINE_01", "MTR01", "LOTO_Locked", mtr?.lotoLocked, "bool", makeQuality(mtr)),
+                      ],
+                    },
+                    {
+                      id: "PMP-01",
+                      name: "PMP01 (Bơm & Bồn Áp suất)",
+                      level: "ASSET",
+                      opcUaNodeId: "ns=2;s=VSIP02.PASTEURIZATION_AREA.LINE_01.PMP01",
+                      sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/PMP01",
+                      quality: makeQuality(pmp),
+                      updatedAt: nowIso,
+                      children: [
+                        tag("LINE_01", "PMP01", "Pressure_Bar", pmp?.metrics.pressureBar, "Bar", makeQuality(pmp)),
+                        tag("LINE_01", "PMP01", "FlowRate_Lpm", pmp?.metrics.flowRateLpm, "L/phút", makeQuality(pmp)),
+                        tag("LINE_01", "PMP01", "TankLevel_Pct", pmp?.metrics.tankLevelPct, "%", makeQuality(pmp)),
+                      ],
+                    },
+                    {
+                      id: "VLV-01",
+                      name: "VLV01 (Van Làm mát PID)",
+                      level: "ASSET",
+                      opcUaNodeId: "ns=2;s=VSIP02.PASTEURIZATION_AREA.LINE_01.VLV01",
+                      sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/VLV01",
+                      quality: makeQuality(vlv),
+                      updatedAt: nowIso,
+                      children: [
+                        tag("LINE_01", "VLV01", "Position_PV", vlv?.metrics.valveOpenPct, "%", makeQuality(vlv)),
+                        tag("LINE_01", "VLV01", "PID_Auto_Active", this.pidState.enabled, "bool", "GOOD"),
+                      ],
+                    },
+                    {
+                      id: "FAN-01",
+                      name: "FAN01 (Quạt Hút Xưởng)",
+                      level: "ASSET",
+                      opcUaNodeId: "ns=2;s=VSIP02.PASTEURIZATION_AREA.LINE_01.FAN01",
+                      sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/FAN01",
+                      quality: makeQuality(fan),
+                      updatedAt: nowIso,
+                      children: [
+                        tag("LINE_01", "FAN01", "FanSpeed_RPM", fan?.metrics.rpm, "RPM", makeQuality(fan)),
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              id: "UTILITIES_HSE_AREA",
+              name: "UTILITIES_HSE_AREA (Phân khu B - Môi trường & Kho lạnh)",
+              level: "AREA",
+              opcUaNodeId: "ns=2;s=VSIP02.UTILITIES_HSE_AREA",
+              sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/UTILITIES_HSE_AREA/#",
+              quality: "GOOD",
+              updatedAt: nowIso,
+              children: [
+                {
+                  id: "ENV-WW",
+                  name: "ENV_WW (Quan trắc Nước thải QCVN 40)",
+                  level: "ASSET",
+                  opcUaNodeId: "ns=2;s=VSIP02.UTILITIES_HSE_AREA.ENV_WW",
+                  sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/ENV_WW",
+                  quality: makeQuality(ww),
+                  updatedAt: nowIso,
+                  children: [
+                    tag("HSE", "ENV_WW", "pH_Level", ww?.metrics.phLevel, "pH", makeQuality(ww)),
+                    tag("HSE", "ENV_WW", "DischargeFlow", ww?.metrics.wastewaterFlowLpm, "L/phút", makeQuality(ww)),
+                  ],
+                },
+                {
+                  id: "ENV-GAS",
+                  name: "ENV_GAS (Khí độc CO / NH3)",
+                  level: "ASSET",
+                  opcUaNodeId: "ns=2;s=VSIP02.UTILITIES_HSE_AREA.ENV_GAS",
+                  sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/ENV_GAS",
+                  quality: makeQuality(gas),
+                  updatedAt: nowIso,
+                  children: [
+                    tag("HSE", "ENV_GAS", "CO_ppm", gas?.metrics.coPpm, "ppm", makeQuality(gas)),
+                    tag("HSE", "ENV_GAS", "NH3_ppm", gas?.metrics.nh3Ppm, "ppm", makeQuality(gas)),
+                  ],
+                },
+                {
+                  id: "ENV-PM25",
+                  name: "ENV_PM25 (Bụi mịn Nhà xưởng)",
+                  level: "ASSET",
+                  opcUaNodeId: "ns=2;s=VSIP02.UTILITIES_HSE_AREA.ENV_PM25",
+                  sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/ENV_PM25",
+                  quality: makeQuality(pm),
+                  updatedAt: nowIso,
+                  children: [
+                    tag("HSE", "ENV_PM25", "PM25_ugm3", pm?.metrics.pm25UgM3, "µg/m³", makeQuality(pm)),
+                  ],
+                },
+                {
+                  id: "ENV-COLD",
+                  name: "ENV_COLD (Kho lạnh Công nghiệp)",
+                  level: "ASSET",
+                  opcUaNodeId: "ns=2;s=VSIP02.UTILITIES_HSE_AREA.ENV_COLD",
+                  sparkplugTopic: "spBv1.0/VSIP_CORP/DDATA/BINH_DUONG_SITE02/ENV_COLD",
+                  quality: makeQuality(cold),
+                  updatedAt: nowIso,
+                  children: [
+                    tag("HSE", "ENV_COLD", "ChamberTemp_C", cold?.metrics.temperatureC, "°C", makeQuality(cold)),
+                    tag("HSE", "ENV_COLD", "Humidity_Pct", cold?.metrics.humidityPct, "%", makeQuality(cold)),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const allDevices = Array.from(this.devices.values());
+    const goodCount = allDevices.filter((d) => makeQuality(d) === "GOOD").length;
+
+    return {
+      brokerStats: {
+        protocol: "OPC-UA Binary + MQTT Sparkplug B v1.0",
+        msgPerSec: 18,
+        internalLatencyMs: 6,
+        goodQualityPct: Math.round((goodCount / Math.max(1, allDevices.length)) * 100),
+        totalTags: 19,
+        namespaceRoot: "VSIP_CORP/BINH_DUONG_SITE02",
+      },
+      tree,
     };
   }
 }

@@ -9,13 +9,24 @@ export default async function CmmsPage() {
   const session = await getSession();
   if (!session) redirect("/login");
 
-  const orders = await prisma.workOrder.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 60,
-  });
+  const [orders, parts] = await Promise.all([
+    prisma.workOrder.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 60,
+    }),
+    prisma.sparePart.findMany({
+      orderBy: [{ stockQty: "asc" }, { sku: "asc" }],
+    }),
+  ]);
 
   const canControl =
     session.role === "PLANT_DIRECTOR" || session.role === "CONTROL_ENGINEER";
 
-  return <CmmsWorkspaceClient initialOrders={orders} canControl={canControl} />;
+  return (
+    <CmmsWorkspaceClient
+      initialOrders={orders}
+      initialParts={parts}
+      canControl={canControl}
+    />
+  );
 }

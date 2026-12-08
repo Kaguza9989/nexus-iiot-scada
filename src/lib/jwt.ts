@@ -2,7 +2,11 @@ import { SignJWT, jwtVerify } from "jose";
 
 export const COOKIE_NAME = "nexus_scada_session";
 
-export type UserRole = "PLANT_DIRECTOR" | "CONTROL_ENGINEER" | "VIEWER";
+export type UserRole =
+  | "PLANT_DIRECTOR"
+  | "CONTROL_ENGINEER"
+  | "SAFETY_AUDITOR"
+  | "VIEWER";
 
 export interface SessionPayload {
   userId: string;

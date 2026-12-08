@@ -1,11 +1,14 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { computeAuditHash, computeEnvLedgerHash } from "../src/lib/crypto-hash";
 
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log("⚙️ Đang khởi tạo dữ liệu vận hành NEXUS SCADA V3.0 (VSIP-02)...");
+  console.log("⚙️ Đang khởi tạo dữ liệu vận hành NEXUS SCADA V4.0 (VSIP-02)...");
 
+  await prisma.environmentalLedger.deleteMany();
+  await prisma.sparePart.deleteMany();
   await prisma.shiftHandover.deleteMany();
   await prisma.energySnapshot.deleteMany();
   await prisma.workOrder.deleteMany();
@@ -39,6 +42,17 @@ async function main() {
       role: "CONTROL_ENGINEER",
       department: "Phòng SCADA & Tự động hóa — VSIP-02",
       badgeCode: "ENG-104",
+    },
+  });
+
+  await prisma.user.create({
+    data: {
+      email: "auditor@nexus-iiot.vn",
+      passwordHash,
+      fullName: "ThS. Đặng Hoàng Long",
+      role: "SAFETY_AUDITOR",
+      department: "Thanh tra An toàn & Môi trường — VSIP-02",
+      badgeCode: "AUD-305",
     },
   });
 
@@ -332,43 +346,139 @@ async function main() {
     ],
   });
 
-  await prisma.controlAuditLog.createMany({
-    data: [
+  // 5b. Chuỗi Nhật ký Sự kiện SOE niêm phong SHA-256 liên kết
+  const seedAuditEntries = [
+    {
+      actorId: director.id,
+      actorEmail: director.email,
+      actorRole: director.role,
+      action: "AUTH_LOGIN_SUCCESS",
+      targetDeviceCode: "",
+      previousStateJson: null,
+      newStateJson: "",
+      source: "OPERATOR_HMI",
+      ipAddress: "10.10.2.15",
+      severity: "INFO",
+      offsetMs: 300_000,
+    },
+    {
+      actorId: engineer.id,
+      actorEmail: engineer.email,
+      actorRole: engineer.role,
+      action: "SET_MTR-01",
+      targetDeviceCode: "MTR-01",
+      previousStateJson: JSON.stringify({ powerOn: true, frequencyHz: 38 }),
+      newStateJson: JSON.stringify({ powerOn: true, frequencyHz: 42 }),
+      source: "OPERATOR_HMI",
+      ipAddress: "10.10.2.28",
+      severity: "INFO",
+      offsetMs: 240_000,
+    },
+    {
+      actorId: engineer.id,
+      actorEmail: engineer.email,
+      actorRole: engineer.role,
+      action: "SET_VLV-01",
+      targetDeviceCode: "VLV-01",
+      previousStateJson: JSON.stringify({ valvePercent: 25 }),
+      newStateJson: JSON.stringify({ valvePercent: 35 }),
+      source: "OPERATOR_HMI",
+      ipAddress: "10.10.2.28",
+      severity: "INFO",
+      offsetMs: 180_000,
+    },
+    {
+      actorId: director.id,
+      actorEmail: director.email,
+      actorRole: director.role,
+      action: "PID_CONFIG_READY",
+      targetDeviceCode: "MTR-01/VLV-01",
+      previousStateJson: null,
+      newStateJson: JSON.stringify({ setpointTempC: 60, kp: 2.8, ki: 0.35, kd: 0.9 }),
+      source: "OPERATOR_HMI",
+      ipAddress: "10.10.2.15",
+      severity: "INFO",
+      offsetMs: 120_000,
+    },
+    {
+      actorId: null,
+      actorEmail: "SHA256_GENESIS_ANCHOR",
+      actorRole: "SYSTEM",
+      action: "COMPLIANCE_LEDGER_INITIALIZED",
+      targetDeviceCode: "ENV-VSIP02",
+      previousStateJson: null,
+      newStateJson: JSON.stringify({ standard: "QCVN 40:2011/BTNMT Cột A" }),
+      source: "SYSTEM",
+      ipAddress: "127.0.0.1",
+      severity: "INFO",
+      offsetMs: 60_000,
+    },
+  ];
+
+  let auditPrevHash = "GENESIS";
+  for (const item of seedAuditEntries) {
+    const tsDate = new Date(now - item.offsetMs);
+    const hashTimestamp = tsDate.toISOString();
+    const currentHash = computeAuditHash(
+      auditPrevHash,
       {
-        actorId: director.id,
-        actorEmail: director.email,
-        actorRole: director.role,
-        action: "AUTH_LOGIN_SUCCESS",
-        source: "OPERATOR_HMI",
-        ipAddress: "10.10.2.15",
-        severity: "INFO",
+        action: item.action,
+        actorEmail: item.actorEmail,
+        targetDeviceCode: item.targetDeviceCode,
+        newStateJson: item.newStateJson,
+        source: item.source,
+        severity: item.severity,
       },
-      {
-        actorId: engineer.id,
-        actorEmail: engineer.email,
-        actorRole: engineer.role,
-        action: "SET_MTR-01",
-        targetDeviceCode: "MTR-01",
-        previousStateJson: JSON.stringify({ powerOn: true, frequencyHz: 38 }),
-        newStateJson: JSON.stringify({ powerOn: true, frequencyHz: 42 }),
-        source: "OPERATOR_HMI",
-        ipAddress: "10.10.2.28",
-        severity: "INFO",
+      hashTimestamp
+    );
+    await prisma.controlAuditLog.create({
+      data: {
+        actorId: item.actorId,
+        actorEmail: item.actorEmail,
+        actorRole: item.actorRole,
+        action: item.action,
+        targetDeviceCode: item.targetDeviceCode || null,
+        previousStateJson: item.previousStateJson,
+        newStateJson: item.newStateJson || null,
+        source: item.source,
+        ipAddress: item.ipAddress,
+        severity: item.severity,
+        prevHash: auditPrevHash,
+        currentHash,
+        hashTimestamp,
+        createdAt: tsDate,
       },
-      {
-        actorId: engineer.id,
-        actorEmail: engineer.email,
-        actorRole: engineer.role,
-        action: "SET_VLV-01",
-        targetDeviceCode: "VLV-01",
-        previousStateJson: JSON.stringify({ valvePercent: 25 }),
-        newStateJson: JSON.stringify({ valvePercent: 35 }),
-        source: "OPERATOR_HMI",
-        ipAddress: "10.10.2.28",
-        severity: "INFO",
+    });
+    auditPrevHash = currentHash;
+  }
+
+  // 5c. Sổ cái Niêm phong SHA-256 Quan trắc Xả thải QCVN 40:2011/BTNMT
+  let envPrevHash = "GENESIS";
+  for (let i = 7; i >= 0; i--) {
+    const tsDate = new Date(now - i * 180_000);
+    const sealedAtIso = tsDate.toISOString();
+    const wave = Math.sin(i * 0.45);
+    const payload = {
+      stationCode: "ENV-VSIP02",
+      phLevel: Number((7.12 + wave * 0.12).toFixed(2)),
+      wastewaterFlowLpm: Number((52.5 + wave * 3.4).toFixed(1)),
+      pm25UgM3: Number((24.6 + wave * 2.1).toFixed(1)),
+      coPpm: Number((8.1 + Math.abs(wave) * 0.9).toFixed(1)),
+      nh3Ppm: Number((4.0 + Math.abs(wave) * 0.4).toFixed(1)),
+      qcvnCompliant: true,
+    };
+    const currentHash = computeEnvLedgerHash(envPrevHash, payload, sealedAtIso);
+    await prisma.environmentalLedger.create({
+      data: {
+        ...payload,
+        prevHash: envPrevHash,
+        currentHash,
+        sealedAtIso,
+        createdAt: tsDate,
       },
-    ],
-  });
+    });
+    envPrevHash = currentHash;
+  }
 
   // 6. V3.0 MES Batch Orders & HACCP Batch Genealogy
   const todayStamp = (() => {
@@ -441,15 +551,89 @@ async function main() {
     ],
   });
 
-  // 7. V2.0 CMMS Work Orders (Phiếu Công tác Bảo trì)
+  // 7. V4.0 Kho Phụ Tùng Bảo Trì (CMMS Spare Parts Inventory) & Phiếu Công tác Bảo trì
+  await prisma.sparePart.createMany({
+    data: [
+      {
+        sku: "SKF-6308-2RS",
+        name: "Vòng bi cầu chịu tải cao SKF 6308-2RS",
+        category: "Cơ khí truyền động",
+        compatibleDevice: "MTR-01",
+        stockQty: 2,
+        minStock: 4,
+        unit: "Bộ",
+        unitCostVnd: 1450000,
+        location: "Kệ A1-03 • Kho Cơ điện VSIP-02",
+      },
+      {
+        sku: "SEAL-MG12-35",
+        name: "Phốt cơ khí bơm thực phẩm Burgmann MG12-35",
+        category: "Bơm & Thủy lực",
+        compatibleDevice: "PMP-01",
+        stockQty: 5,
+        minStock: 3,
+        unit: "Bộ",
+        unitCostVnd: 2350000,
+        location: "Kệ A2-01 • Kho Cơ điện VSIP-02",
+      },
+      {
+        sku: "SENS-PT100-A",
+        name: "Cảm biến nhiệt độ PT100 Class A (Inox 316L)",
+        category: "Đo lường & Cảm biến",
+        compatibleDevice: "MTR-01",
+        stockQty: 6,
+        minStock: 3,
+        unit: "Cái",
+        unitCostVnd: 890000,
+        location: "Tủ B1-02 • Phòng Thiết bị Tự động",
+      },
+      {
+        sku: "RLY-TH-25A",
+        name: "Rơ-le nhiệt bảo vệ quá tải Schneider LRD22 (16-24A)",
+        category: "Tủ điện & Đóng cắt",
+        compatibleDevice: "MTR-01",
+        stockQty: 1,
+        minStock: 3,
+        unit: "Cái",
+        unitCostVnd: 720000,
+        location: "Tủ B2-05 • Phòng Thiết bị Tự động",
+      },
+      {
+        sku: "VFD-ABB-15KW",
+        name: "Biến tần công nghiệp ABB ACS580 15kW (Dự phòng)",
+        category: "Biến tần & Điều khiển",
+        compatibleDevice: "MTR-01",
+        stockQty: 2,
+        minStock: 1,
+        unit: "Bộ",
+        unitCostVnd: 18500000,
+        location: "Kho VIP-01 • Phòng Kỹ thuật Điện",
+      },
+      {
+        sku: "FLTR-NH3-AC",
+        name: "Bộ lọc than hoạt tính & đầu dò khí CO/NH3",
+        category: "An toàn HSE",
+        compatibleDevice: "ENV-GAS",
+        stockQty: 8,
+        minStock: 4,
+        unit: "Bộ",
+        unitCostVnd: 1120000,
+        location: "Kệ C1-04 • Kho An toàn HSE",
+      },
+    ],
+  });
+
   await prisma.workOrder.createMany({
     data: [
       {
         ticketCode: "WO-260101",
         deviceCode: "MTR-01",
-        title: "Kiểm tra bôi trơn & cân chỉnh đồng trục Vòng bi SKF 6308",
+        title: "Kiểm tra bôi trơn & thay Vòng bi SKF 6308",
         rootCause: "Độ rung dự đoán đạt ngưỡng theo dõi 4.2 mm/s ở tải cao 48Hz.",
-        spareParts: "Mỡ chịu nhiệt Mobilith SHC 100, Vòng bi dự phòng SKF 6308",
+        spareParts: "Vòng bi cầu chịu tải cao SKF 6308-2RS (SKF-6308-2RS × 1 Bộ)",
+        sparePartSku: "SKF-6308-2RS",
+        sparePartQty: 1,
+        materialCostVnd: 0,
         priority: "HIGH",
         status: "PENDING",
         assigneeName: "KTV. Phạm Minh Tuấn",
@@ -461,7 +645,10 @@ async function main() {
         deviceCode: "PMP-01",
         title: "Bảo dưỡng phớt cơ khí Bơm Cao áp Thanh trùng",
         rootCause: "Kiểm tra định kỳ sau 500 giờ vận hành bồn áp suất.",
-        spareParts: "Bộ phớt cơ khí Burgmann MG12-35",
+        spareParts: "Phốt cơ khí bơm thực phẩm Burgmann MG12-35 (SEAL-MG12-35 × 1 Bộ)",
+        sparePartSku: "SEAL-MG12-35",
+        sparePartQty: 1,
+        materialCostVnd: 0,
         priority: "MEDIUM",
         status: "IN_PROGRESS",
         assigneeName: "KTV. Nguyễn Văn Hải",
@@ -473,7 +660,10 @@ async function main() {
         deviceCode: "ENV-COLD",
         title: "Vệ sinh dàn ngưng Kho lạnh -18.6°C & kiểm tra đầu dò NH3",
         rootCause: "Tối ưu hệ số Cos φ và công suất máy nén kho lạnh.",
-        spareParts: "Dung dịch tẩy rửa dàn lạnh, Lọc gas ẩm",
+        spareParts: "Bộ lọc than hoạt tính & đầu dò khí CO/NH3 (FLTR-NH3-AC × 1 Bộ)",
+        sparePartSku: "FLTR-NH3-AC",
+        sparePartQty: 1,
+        materialCostVnd: 1120000,
         priority: "LOW",
         status: "COMPLETED",
         assigneeName: "KTV. Trần Thanh Bình",
@@ -483,10 +673,13 @@ async function main() {
       },
       {
         ticketCode: "WO-260104",
-        deviceCode: "VLV-01",
-        title: "Hiệu chuẩn hành trình Van điện từ làm mát 0–100%",
+        deviceCode: "MTR-01",
+        title: "Thay cảm biến nhiệt PT100 trục chính & hiệu chuẩn PID",
         rootCause: "Kiểm tra đáp ứng khóa liên động < 500ms đầu ca sáng.",
-        spareParts: "Gioăng PTFE DN50",
+        spareParts: "Cảm biến nhiệt độ PT100 Class A (SENS-PT100-A × 1 Cái)",
+        sparePartSku: "SENS-PT100-A",
+        sparePartQty: 1,
+        materialCostVnd: 890000,
         priority: "MEDIUM",
         status: "COMPLETED",
         assigneeName: "KTV. Phạm Minh Tuấn",
@@ -565,7 +758,7 @@ async function main() {
     ],
   });
 
-  console.log("✅ Seed V3.0 hoàn tất: 3 Tài khoản, 8 Thiết bị VSIP-02, 4 Luật, 3 Lô HACCP, 4 Phiếu CMMS, 2 Biên bản Ca trực, 24 Điểm EMS & 216 Điểm Time-Series!");
+  console.log("✅ Seed V4.0 hoàn tất: 4 Tài khoản (kèm SAFETY_AUDITOR), 8 Thiết bị VSIP-02, 6 Phụ tùng CMMS, Sổ cái SHA-256 (Audit & QCVN), 4 Luật, 3 Lô HACCP, 4 Phiếu CMMS & 2 Biên bản Ca trực!");
 }
 
 main()

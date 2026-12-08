@@ -21,7 +21,7 @@ export async function requireRoles(allowedRoles: UserRole[]): Promise<SessionPay
   const session = await requireAuth();
   if (!allowedRoles.includes(session.role)) {
     throw new AuthError(
-      "Tài khoản VIEWER chỉ có quyền giám sát. Cần quyền Kỹ sư Điều khiển hoặc Giám đốc Nhà máy để thực thi lệnh OT.",
+      `Vai trò ${session.role} không có quyền thực hiện thao tác này.`,
       403
     );
   }

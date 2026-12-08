@@ -5,6 +5,7 @@ import { handleApiError, requireAuth, requireRoles } from "@/lib/rbac";
 import { getCurrentShiftInfo } from "@/lib/utils";
 import { shiftHandoverSchema } from "@/lib/validations";
 import { plantEngine } from "@/server/engine/plant-engine";
+import { appendSignedAuditLog } from "@/server/services/ledger.service";
 
 export const dynamic = "force-dynamic";
 
@@ -90,23 +91,21 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    await prisma.controlAuditLog.create({
-      data: {
-        actorId: session.userId,
-        actorEmail: session.email,
-        actorRole: session.role,
-        action: "SHIFT_HANDOVER_SIGNED",
-        targetDeviceCode: currentShift.shiftCode,
-        newStateJson: JSON.stringify({
-          shiftName: currentShift.shiftName,
-          nextEngineerName: handover.nextEngineerName,
-          totalKwh: handover.totalKwh,
-          lotoDevicesCount,
-        }),
-        source: "OPERATOR_HMI",
-        ipAddress: getClientIp(req),
-        severity: "INFO",
-      },
+    await appendSignedAuditLog({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: "SHIFT_HANDOVER_SIGNED",
+      targetDeviceCode: currentShift.shiftCode,
+      newStateJson: JSON.stringify({
+        shiftName: currentShift.shiftName,
+        nextEngineerName: handover.nextEngineerName,
+        totalKwh: handover.totalKwh,
+        lotoDevicesCount,
+      }),
+      source: "OPERATOR_HMI",
+      ipAddress: getClientIp(req),
+      severity: "INFO",
     });
 
     return NextResponse.json({ handover }, { status: 201 });

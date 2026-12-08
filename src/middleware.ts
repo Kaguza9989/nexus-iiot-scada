@@ -57,12 +57,12 @@ export async function middleware(request: NextRequest) {
       pathname.startsWith("/api/ems")) &&
       request.method !== "GET");
 
-  if (isControlMutation && session.role === "VIEWER") {
+  if (isControlMutation && (session.role === "VIEWER" || session.role === "SAFETY_AUDITOR")) {
     return withSecurityHeaders(
       NextResponse.json(
         {
           error:
-            "Từ chối truy cập OT: Tài khoản VIEWER chỉ được phép giám sát, không được phép gửi lệnh điều khiển xuống thiết bị hoặc tạo lệnh sản xuất/bảo trì.",
+            `Từ chối truy cập OT: Vai trò ${session.role} không được phép gửi lệnh điều khiển xuống thiết bị hoặc thay đổi vận hành dây chuyền.`,
         },
         { status: 403 }
       )

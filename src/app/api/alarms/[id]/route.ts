@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { handleApiError, requireRoles } from "@/lib/rbac";
 import { alarmActionSchema } from "@/lib/validations";
 import { plantEngine } from "@/server/engine/plant-engine";
+import { appendSignedAuditLog } from "@/server/services/ledger.service";
 
 export async function PATCH(
   req: NextRequest,
@@ -34,22 +35,20 @@ export async function PATCH(
       },
     });
 
-    await prisma.controlAuditLog.create({
-      data: {
-        actorId: session.userId,
-        actorEmail: session.email,
-        actorRole: session.role,
-        action: parsed.data.status === "ACK" ? "ISA182_ALARM_ACK" : "ISA182_ALARM_CLEARED",
-        targetDeviceCode: alarm.deviceCode,
-        newStateJson: JSON.stringify({
-          alarmId: alarm.id,
-          status: parsed.data.status,
-          ackNote: cleanNote || "",
-        }),
-        source: "OPERATOR_HMI",
-        ipAddress: getClientIp(req),
-        severity: "INFO",
-      },
+    await appendSignedAuditLog({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: parsed.data.status === "ACK" ? "ISA182_ALARM_ACK" : "ISA182_ALARM_CLEARED",
+      targetDeviceCode: alarm.deviceCode,
+      newStateJson: JSON.stringify({
+        alarmId: alarm.id,
+        status: parsed.data.status,
+        ackNote: cleanNote || "",
+      }),
+      source: "OPERATOR_HMI",
+      ipAddress: getClientIp(req),
+      severity: "INFO",
     });
 
     await plantEngine.reloadAlarms();

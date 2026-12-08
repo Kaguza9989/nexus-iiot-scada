@@ -1,70 +1,68 @@
-# ⚡ NEXUS SCADA V3.0 — Commercial Industrial IIoT, MES, EMS & CMMS Platform
+# ⚡ NEXUS SCADA V4.0 — Autonomous Industry 4.0 & Cryptographic Compliance Edition
 
-> **Nền tảng Giám sát Môi trường & Điều khiển Tự động hóa Công nghiệp Toàn diện**  
-> Triển khai cho **Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương)** — Tích hợp điều khiển SCADA/HMI thời gian thực, An toàn Bảo trì **LOTO (Lockout/Tagout)**, Vòng đời Cảnh báo chuẩn **ISA-18.2**, Quản lý Giao ca Điện tử **3 Ca**, Điều hành Mẻ sản xuất & Truy xuất **HACCP Batch Genealogy (MES)**, Quản lý Năng lượng **EVN & Carbon (EMS)**, Bảo trì **CMMS** và Cổng kết nối **Edge Gateway (Modbus TCP / OPC-UA / MQTT)**.
+> **Nền tảng Tự động hóa Công nghiệp Cấp Tập đoàn (SCADA + PID + What-If + DVR Historian + SHA-256 Ledger + ISA-95 UNS + MES + EMS + CMMS)**  
+> Triển khai tại **Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương)** với đầy đủ chu trình điều khiển vòng kín, truy xuất nguồn gốc HACCP, sổ cái băm mật mã SHA-256 chống sửa đổi dữ liệu môi trường và kho phụ tùng bảo trì liên kết.
 
 ---
 
-## 1. Kiến trúc Hệ thống NEXUS SCADA V3.0
+## 1. Kiến trúc Doanh nghiệp NEXUS SCADA V4.0
 
 ```mermaid
 flowchart LR
-    subgraph EDGE["Lớp Trường & Kết nối Thiết bị (VSIP-02)"]
-        PLC["Bộ điều khiển Phân khu A & B\n(MTR-01 • PMP-01 • VLV-01 • FAN-01 • QCVN)"]
-        MES_SEQ["MES 4-Stage & HACCP Sequencer\n(Thanh trùng 75°C / UHT 121°C / CIP)"]
-        ESP["Edge Gateway SDK\n(Modbus TCP / OPC-UA / MQTT / REST)"]
+    subgraph EDGE["Lớp Trường & Chuẩn hóa ISA-95 UNS (VSIP-02)"]
+        PLC["Phân khu A & B\n(MTR-01 • PMP-01 • VLV-01 • FAN-01 • QCVN)"]
+        PID["PID Closed-Loop Controller\n(Kp / Ki / Kd • SP vs PV)"]
+        UNS["ISA-95 Unified Namespace\n(OPC-UA NodeID • MQTT Sparkplug B)"]
     end
 
-    subgraph CORE["NEXUS SCADA V3.0 Core (Next.js App Router + TypeScript)"]
-        SEC["OT/IT Security & Safety\n(RBAC 3 cấp • LOTO Safety • E-STOP 2 bước)"]
-        INTERLOCK["Auto-Interlock (<500ms) &\nISA-18.2 Alarm Lifecycle (UNACK / ACK / CLEARED)"]
-        SSE["SSE Real-Time Stream\n(/api/telemetry/stream)"]
-        AI["AI Root-Cause Advisor &\nPredictive Maintenance (ISO 10816 • OEE)"]
-        EMS["Energy & Carbon EMS\n(kW • kWh • Cos φ • EVN • CO2)"]
-        SHIFT["3-Shift Handover\n(Ca 1 / Ca 2 / Ca 3 Sign-Off)"]
+    subgraph CORE["NEXUS SCADA V4.0 Core (Next.js App Router + TypeScript)"]
+        DVR["120s DVR Historian Ring Buffer\n(LIVE / REPLAY 0.5x–2x)"]
+        WHATIF["What-If Stress-Test Sandbox\n(60-Cycle Thermal & Cost Projection)"]
+        INTERLOCK["Auto-Interlock (<500ms) + LOTO +\nISA-18.2 Alarm Lifecycle"]
+        LEDGER["SHA-256 Hash-Chained Ledger\n(EnvironmentalLedger & SOE Audit Log)"]
+        MES["MES 4-Stage & HACCP Batch Genealogy"]
     end
 
-    subgraph DATA["Lưu trữ Chuỗi Thời gian & Nhật ký SOE"]
-        DB[("SQLite / PostgreSQL + TimescaleDB\n10 Models: Device, Telemetry, AlarmEvent, BatchOrder, WorkOrder, ShiftHandover, ControlAuditLog...")]
+    subgraph DATA["Lưu trữ Chuỗi Thời gian & Kho Bảo trì"]
+        DB[("SQLite / PostgreSQL + TimescaleDB\n12 Models: Device, Telemetry, EnvironmentalLedger, SparePart, WorkOrder...")]
     end
 
-    MES_SEQ --> PLC
-    PLC --> INTERLOCK
-    ESP -->|x-device-token| SEC --> INTERLOCK
-    INTERLOCK --> SSE --> UI["Industrial HMI / SCADA Dashboard"]
-    INTERLOCK --> DB
-    PLC --> EMS --> DB
-    SHIFT --> DB
-    DB --> AI --> UI
+    PLC --> PID --> INTERLOCK
+    PLC --> UNS
+    INTERLOCK --> DVR --> UI["Industrial HMI / SCADA Dashboard"]
+    WHATIF --> UI
+    PLC --> LEDGER --> DB
+    MES --> DB
+    DB --> UI
 ```
 
 ---
 
-## 2. Các Tính năng & Phân hệ Vận hành V3.0
+## 2. Tính năng Cốt lõi Phiên bản V4.0
 
-1. **Trung tâm SCADA & Digital Twin (`/scada`):**
-   - Sơ đồ P&ID SVG thời gian thực (cánh quạt RPM, mực bồn thanh trùng, dòng chảy đường ống, hiển thị **SP vs PV** và huy hiệu khóa **LOTO** trực quan).
-   - **LOTO Safety Interlock:** Khóa/Mở khóa an toàn bảo trì trên từng thiết bị Zone A (`MTR-01`, `PMP-01`, `VLV-01`, `FAN-01`) kèm lý do & danh tính người khóa; tự động chặn cứng lệnh bật máy từ xa và ngăn khởi chạy mẻ MES.
-   - **FAT/SAT Interlock Test Bench:** Kiểm thử phản hồi khóa liên động `< 500ms` và tự động sinh phiếu bảo trì khẩn cấp CMMS.
-   - **E-STOP Toàn Nhà Máy 2 bước:** Nút dừng khẩn cấp ngay trên Topbar.
-2. **Sản xuất & Truy xuất Nguồn gốc HACCP — MES (`/mes`):**
-   - 3 công thức thực phẩm (*Thanh trùng Sữa tươi 75°C*, *Tiệt trùng UHT Nước trái cây 121°C*, *Rửa đường ống CIP tự động*) kèm tự động cấp **Mã Lô (`LOT-VSIP02-YYYYMMDD-XX`)**.
-   - Ghi nhận nhiệt độ đỉnh (`peakTempC`), thời gian giữ nhiệt (`holdDurationSec`), tự động thẩm định **`PASS` / `HOLD`**, xem **Giấy chứng nhận HACCP** (in PDF) và tải **CSV** (`/api/mes/batches/[id]/export`).
-3. **Vòng đời Cảnh báo Chuẩn ISA-18.2 & Luật Tự động (`/rules`):**
-   - Quản lý ưu tiên (`HIGH_HIGH`, `HIGH`, `LOW`) và vòng đời **`UNACK` → `ACK` (kèm ghi chú xử lý) → `CLEARED`**.
-4. **Quản lý Giao ca Điện tử 3 Ca (Topbar Drawer):**
-   - Hiển thị ca trực hiện tại (*Ca 1: 06:00–14:00*, *Ca 2: 14:00–22:00*, *Ca 3: 22:00–06:00*), tổng hợp tự động kWh, số mẻ hoàn tất, cảnh báo mở, thiết bị LOTO và ký bàn giao ca lưu SOE.
-5. **Năng lượng EMS (`/ems`), Telemetry & OEE (`/analytics`), Bảo trì CMMS (`/cmms`), Nhật ký SOE & QCVN/OSHA ESG (`/audit`) và Cổng Edge Gateway (`/hardware`).**
+1. **Bộ điều khiển Vòng kín PID & Mô phỏng Dự báo "What-If" (`/scada`):**
+   - **PID Auto-Control:** Cho phép thiết lập `SP (°C)` và 3 hệ số `Kp`, `Ki`, `Kd`; backend engine tự động điều tiết độ mở Van làm mát `VLV-01 (CV %)` và tần số biến tần theo chu kỳ 1 giây để hội tụ `PV` bám sát `SP`.
+   - **What-If Sandbox:** Chạy nhanh 60 chu kỳ vật lý trong 1 giây theo tải sản xuất (`%`), nhiệt độ môi trường (`°C`), biểu giá EVN và chế độ PID để dự báo nhiệt đỉnh, nguy cơ kích hoạt Interlock (`%`), chi phí điện tăng thêm (VNĐ) và khuyến nghị vận hành.
+2. **Hộp đen Tua lại Sự cố — DVR Historian Playback (`/scada`):**
+   - Lưu vòng đệm 120 giây gần nhất của toàn nhà máy; chuyển đổi `● LIVE` ↔ `⏪ REPLAY` kèm thanh trượt thời gian, Play/Pause và tốc độ `0.5x / 1x / 2x` trực tiếp trên sơ đồ P&ID Digital Twin.
+3. **Sổ cái Niêm phong SHA-256 Chống Sửa đổi Số liệu (`/audit`):**
+   - Áp dụng Hash Chaining (`SHA256(prevHash + payload + timestamp)`) cho **Sổ cái Quan trắc Xả thải QCVN 40:2011/BTNMT** (`EnvironmentalLedger`) và **Nhật ký Sự kiện SOE** (`ControlAuditLog`).
+   - Hỗ trợ nút **"Xác thực Toàn vẹn Chuỗi Dữ liệu"** cho Thanh tra An toàn (`SAFETY_AUDITOR`) và Giám đốc để kiểm định 100% tính bất biến.
+4. **Cây Dữ liệu Chuẩn ISA-95 UNS & Kho Phụ Tùng CMMS (`/hardware`, `/cmms`):**
+   - **ISA-95 UNS Tag Browser:** Cây phân cấp `VSIP_CORP / BINH_DUONG_SITE02 / PASTEURIZATION_AREA | UTILITIES_HSE_AREA`, hiển thị `OPC-UA NodeID`, `MQTT Sparkplug B Topic`, thông lượng `msg/sec`, độ trễ nội bộ và chất lượng tín hiệu (`GOOD / UNCERTAIN / BAD`).
+   - **CMMS Spare Parts Inventory:** Quản lý 6 nhóm phụ tùng cơ điện/tự động hóa, cảnh báo tồn kho dưới `Min Stock`, tự động xuất kho & tính chi phí vật tư khi nghiệm thu Phiếu bảo trì.
+5. **Kế thừa đầy đủ nền tảng V3.0:** Khóa an toàn **LOTO**, vòng đời cảnh báo **ISA-18.2** (`UNACK / ACK / CLEARED`), **Bàn giao Ca trực 3 ca** và **Truy xuất lô HACCP Batch Genealogy**.
 
 ---
 
-## 3. Phân quyền Tài khoản Trực ca (Môi trường Staging / FAT)
+## 3. Phân quyền Tài khoản Trực ca (4 Vai trò RBAC)
 
 | Vai trò (`role`) | Email đăng nhập | Mật khẩu | Quyền hạn OT/IT |
 | :--- | :--- | :--- | :--- |
-| **Giám đốc Nhà máy (`PLANT_DIRECTOR`)** | `director@nexus-iiot.vn` | `Nexus@2026!` | Toàn quyền OT, LOTO, E-STOP, MES/HACCP, EMS, CMMS, Bàn giao ca & ESG |
-| **Kỹ sư SCADA (`CONTROL_ENGINEER`)** | `engineer@nexus-iiot.vn` | `Nexus@2026!` | Điều khiển Rơ-le, Biến tần, Van, LOTO, ISA-18.2 ACK, MES, CMMS & Giao ca |
-| **Nhân viên HSE (`VIEWER`)** | `viewer@nexus-iiot.vn` | `Nexus@2026!` | Giám sát & xuất báo cáo ESG/HACCP (bị chặn `403` khi gửi lệnh OT/LOTO/MES) |
+| **Giám đốc Nhà máy (`PLANT_DIRECTOR`)** | `director@nexus-iiot.vn` | `Nexus@2026!` | Toàn quyền OT, PID, LOTO, E-STOP, MES/HACCP, CMMS, Giao ca & Verify SHA-256 |
+| **Kỹ sư SCADA (`CONTROL_ENGINEER`)** | `engineer@nexus-iiot.vn` | `Nexus@2026!` | Điều khiển Thiết bị, PID Auto, LOTO, ISA-18.2 ACK, MES, CMMS & Nhập kho |
+| **Thanh tra An toàn (`SAFETY_AUDITOR`)** | `auditor@nexus-iiot.vn` | `Nexus@2026!` | Kiểm định toàn vẹn chuỗi băm SHA-256 (`POST /api/audit/verify`) & xuất ESG (bị chặn `403` lệnh OT) |
+| **Nhân viên HSE (`VIEWER`)** | `viewer@nexus-iiot.vn` | `Nexus@2026!` | Giám sát Digital Twin, What-If, UNS & xuất báo cáo (bị chặn `403` mọi lệnh OT) |
 
 ---
 
@@ -74,11 +72,11 @@ flowchart LR
 # 1. Cài đặt dependencies
 npm install
 
-# 2. Khởi tạo .env, đồng bộ Database Schema & nạp dữ liệu vận hành VSIP-02 V3.0
+# 2. Khởi tạo .env, đồng bộ Database Schema V4.0 & nạp dữ liệu chuẩn VSIP-02
 npm run setup
 
-# 3. Chạy ứng dụng
+# 3. Khởi chạy hệ thống
 npm run dev
 ```
 
-Truy cập giao diện điều hành tại **`http://localhost:3000`**.
+Mở trình duyệt tại **`http://localhost:3000`**.
