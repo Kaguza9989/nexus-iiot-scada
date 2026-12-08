@@ -1,0 +1,277 @@
+"use client";
+
+import * as React from "react";
+import { Cpu, Copy, Send, CheckCircle2, Radio, Loader2 } from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input, Select } from "@/components/ui/input";
+import { useToast } from "@/components/providers";
+
+interface HardwareDeviceRow {
+  id: string;
+  deviceCode: string;
+  name: string;
+  zone: string;
+  protocol: string;
+  status: string;
+  isHardwareLive: boolean;
+  deviceToken: string;
+}
+
+const ESP32_CPP_CODE = `#include <WiFi.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+
+// 1. Cấu hình WiFi & Server NEXUS SCADA
+const char* WIFI_SSID     = "HUTECH_IIoT_LAB";
+const char* WIFI_PASS     = "********";
+const char* SERVER_URL    = "http://192.168.1.100:3000";
+const char* DEVICE_TOKEN  = "nxs_esp32_env_gas_2026"; // Thay theo Device Token của bạn
+
+const int PIN_RELAY_FAN   = 26; // Chân điều khiển Relay Quạt hút / Động cơ
+const int PIN_MQ2_GAS     = 34; // Cảm biến khí CO / Khói (Analog ADC)
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_RELAY_FAN, OUTPUT);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\\n[NEXUS-EDGE] WiFi Connected!");
+}
+
+void loop() {
+  if (WiFi.status() == WL_CONNECTED) {
+    // A. Đọc cảm biến thật & Bắn Telemetry lên NEXUS SCADA (POST /api/edge/ingest)
+    int adcVal = analogRead(PIN_MQ2_GAS);
+    float coPpm = map(adcVal, 0, 4095, 2, 75);
+    float nh3Ppm = coPpm * 0.45;
+
+    HTTPClient http;
+    http.begin(String(SERVER_URL) + "/api/edge/ingest");
+    http.addHeader("Content-Type", "application/json");
+    http.addHeader("x-device-token", DEVICE_TOKEN);
+
+    StaticJsonDocument<256> doc;
+    doc["coPpm"] = coPpm;
+    doc["nh3Ppm"] = nh3Ppm;
+    String payload;
+    serializeJson(doc, payload);
+
+    int code = http.POST(payload);
+    Serial.printf("[INGEST] HTTP %d -> %s\\n", code, http.getString().c_str());
+    http.end();
+
+    // B. Nhận lệnh Điều khiển 2 chiều & E-STOP (GET /api/edge/command)
+    HTTPClient cmdHttp;
+    cmdHttp.begin(String(SERVER_URL) + "/api/edge/command");
+    cmdHttp.addHeader("x-device-token", "nxs_esp32_fan01_2026");
+    if (cmdHttp.GET() == 200) {
+      StaticJsonDocument<256> resDoc;
+      deserializeJson(resDoc, cmdHttp.getString());
+      bool eStop = resDoc["eStopActive"];
+      bool fanOn = resDoc["controlState"]["powerOn"];
+      digitalWrite(PIN_RELAY_FAN, (!eStop && fanOn) ? HIGH : LOW);
+    }
+    cmdHttp.end();
+  }
+  delay(2000); // Chu kỳ lấy mẫu 2 giây
+}`;
+
+export function HardwareIntegrationClient({
+  devices,
+}: {
+  devices: HardwareDeviceRow[];
+}) {
+  const { toast } = useToast();
+  const [selectedToken, setSelectedToken] = React.useState(
+    devices.find((d) => d.deviceCode === "ENV-GAS")?.deviceToken || devices[0]?.deviceToken || ""
+  );
+  const [coValue, setCoValue] = React.useState(14.5);
+  const [tempValue, setTempValue] = React.useState(68.2);
+  const [sending, setSending] = React.useState(false);
+  const [lastResponse, setLastResponse] = React.useState<string | null>(null);
+
+  function copyText(text: string, label: string) {
+    void navigator.clipboard.writeText(text);
+    toast(`Đã sao chép ${label}`, "success");
+  }
+
+  async function testHardwareIngest(e: React.FormEvent) {
+    e.preventDefault();
+    setSending(true);
+    try {
+      const target = devices.find((d) => d.deviceToken === selectedToken);
+      const body =
+        target?.deviceCode === "MTR-01"
+          ? { temperatureC: Number(tempValue), vibrationMmS: 2.6 }
+          : { coPpm: Number(coValue), nh3Ppm: Number((coValue * 0.45).toFixed(1)) };
+
+      const res = await fetch("/api/edge/ingest", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-device-token": selectedToken,
+        },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      setLastResponse(JSON.stringify(json, null, 2));
+      if (res.ok) {
+        toast(`Đã nạp gói tin ESP32 thật cho ${target?.deviceCode}! Nhãn ESP32 LIVE đã bật trên Digital Twin.`, "success");
+      } else {
+        toast("Lỗi nạp gói tin phần cứng.", "warning");
+      }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <Badge variant="default" className="mb-1">
+          Edge Gateway SDK • Sẵn sàng mở rộng PLC / ESP32
+        </Badge>
+        <h1 className="text-2xl font-extrabold">
+          Cổng Mở Rộng Phần Cứng (Edge Gateway SDK — Sẵn sàng đấu nối PLC/ESP32 thực tế)
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Hệ thống vận hành độc lập 100% bằng Virtual PLC Digital Twin mà không cần cắm mạch vật lý. Khi triển khai thực tế tại nhà xưởng, mạch ESP32 hoặc PLC chỉ cần gửi JSON kèm <code className="font-mono text-primary">x-device-token</code> tới <code className="font-mono">/api/edge/ingest</code> để đồng bộ cảm biến thật ngay lập tức.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Device Tokens & Simulator Tester */}
+        <div className="lg:col-span-5 space-y-5">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Radio className="h-4 w-4 text-emerald-500" />
+                Kiểm thử Gói tin ESP32 Trực tiếp
+              </CardTitle>
+              <CardDescription>
+                Gửi một HTTP POST y như mạch ESP32 thật để kích hoạt huy hiệu ESP32 LIVE trên Sơ đồ P&amp;ID
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={(e) => void testHardwareIngest(e)} className="space-y-3">
+                <div>
+                  <label className="text-xs font-bold uppercase text-muted-foreground">
+                    Chọn Thiết bị &amp; Token
+                  </label>
+                  <Select
+                    value={selectedToken}
+                    onChange={(e) => setSelectedToken(e.target.value)}
+                    className="mt-1"
+                  >
+                    {devices.map((d) => (
+                      <option key={d.id} value={d.deviceToken}>
+                        {d.deviceCode} — {d.name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold uppercase text-muted-foreground">
+                      Khí CO (ppm)
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      value={coValue}
+                      onChange={(e) => setCoValue(Number(e.target.value))}
+                      className="mt-1"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold uppercase text-muted-foreground">
+                      Nhiệt độ (°C)
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      value={tempValue}
+                      onChange={(e) => setTempValue(Number(e.target.value))}
+                      className="mt-1"
+                    />
+                  </div>
+                </div>
+
+                <Button type="submit" disabled={sending} className="w-full">
+                  {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  Bắn Gói tin Phần cứng lên SCADA
+                </Button>
+              </form>
+
+              {lastResponse && (
+                <pre className="mt-3 rounded-xl border bg-slate-950 text-emerald-400 p-3 text-[11px] font-mono overflow-x-auto max-h-48">
+                  {lastResponse}
+                </pre>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Danh sách Device Token</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 max-h-80 overflow-y-auto">
+              {devices.map((d) => (
+                <div key={d.id} className="rounded-xl border p-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-bold text-primary">{d.deviceCode}</span>
+                      {d.isHardwareLive && <Badge variant="success" className="text-[9px]">LIVE</Badge>}
+                    </div>
+                    <p className="font-mono text-[11px] text-muted-foreground truncate">{d.deviceToken}</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => copyText(d.deviceToken, `Token ${d.deviceCode}`)}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Complete C++ Arduino/ESP32 Firmware */}
+        <Card className="lg:col-span-7">
+          <CardHeader className="flex flex-row items-center justify-between gap-4">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <Cpu className="h-5 w-5 text-cyan-500" />
+                Mã nguồn Firmware C++ Arduino / ESP32 Hoàn chỉnh
+              </CardTitle>
+              <CardDescription>
+                Hỗ trợ đọc cảm biến thực tế + nhận lệnh điều khiển Relay 2 chiều &amp; tín hiệu E-STOP
+              </CardDescription>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => copyText(ESP32_CPP_CODE, "Code Firmware ESP32")}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+              Copy Code C++
+            </Button>
+          </CardHeader>
+          <CardContent>
+            <pre className="rounded-xl border bg-slate-950 text-sky-300 p-4 text-xs font-mono overflow-x-auto leading-relaxed max-h-[540px]">
+              {ESP32_CPP_CODE}
+            </pre>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}

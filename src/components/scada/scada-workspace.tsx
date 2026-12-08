@@ -1,0 +1,643 @@
+"use client";
+
+import * as React from "react";
+import {
+  Power,
+  OctagonAlert,
+  Flame,
+  Wind,
+  Activity,
+  RotateCcw,
+  Lock,
+  CheckCircle2,
+  AlertTriangle,
+  Cpu,
+  Sliders,
+} from "lucide-react";
+import type { PlantSnapshot } from "@/server/engine/plant-engine";
+import type { SessionPayload } from "@/lib/auth";
+import { IndustrialAudio } from "@/lib/alarm-sound";
+import { DigitalTwinPid } from "@/components/scada/digital-twin-pid";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useToast } from "@/components/providers";
+
+export function ScadaWorkspaceClient({
+  initialSnapshot,
+  session,
+}: {
+  initialSnapshot: PlantSnapshot;
+  session: SessionPayload;
+}) {
+  const { toast } = useToast();
+  const [snapshot, setSnapshot] = React.useState<PlantSnapshot>(initialSnapshot);
+  const [streamStatus, setStreamStatus] = React.useState<"CONNECTING" | "LIVE" | "RECONNECTING">("CONNECTING");
+
+  const [eStopModalOpen, setEStopModalOpen] = React.useState(false);
+  const [eStopConfirmInput, setEStopConfirmInput] = React.useState("");
+  const [busyAction, setBusyAction] = React.useState(false);
+
+  const canControl = session.role === "PLANT_DIRECTOR" || session.role === "CONTROL_ENGINEER";
+
+  const motor = snapshot.devices.find((d) => d.deviceCode === "MTR-01");
+  const pump = snapshot.devices.find((d) => d.deviceCode === "PMP-01");
+  const valve = snapshot.devices.find((d) => d.deviceCode === "VLV-01");
+  const fan = snapshot.devices.find((d) => d.deviceCode === "FAN-01");
+
+  const [freqSlider, setFreqSlider] = React.useState(motor?.controlState.frequencyHz ?? 42);
+  const [valveSlider, setValveSlider] = React.useState(valve?.controlState.valvePercent ?? 35);
+  const isDraggingFreqRef = React.useRef(false);
+  const isDraggingValveRef = React.useRef(false);
+
+  const syncSlidersFromSnapshot = React.useCallback((snap: PlantSnapshot) => {
+    const nextMotor = snap.devices.find((d) => d.deviceCode === "MTR-01");
+    const nextValve = snap.devices.find((d) => d.deviceCode === "VLV-01");
+    if (!isDraggingFreqRef.current && nextMotor?.controlState.frequencyHz !== undefined) {
+      setFreqSlider(nextMotor.controlState.frequencyHz);
+    }
+    if (!isDraggingValveRef.current && nextValve?.controlState.valvePercent !== undefined) {
+      setValveSlider(nextValve.controlState.valvePercent);
+    }
+  }, []);
+
+  const lastAlarmIdRef = React.useRef<string | null>(initialSnapshot.activeAlarms[0]?.id ?? null);
+
+  // Connect to Real-time SSE Stream
+  React.useEffect(() => {
+    const es = new EventSource("/api/telemetry/stream");
+
+    es.onopen = () => {
+      setStreamStatus("LIVE");
+    };
+
+    es.onmessage = (event) => {
+      try {
+        const next = JSON.parse(event.data) as PlantSnapshot;
+        setSnapshot(next);
+        syncSlidersFromSnapshot(next);
+        setStreamStatus("LIVE");
+
+        const latestAlarm = next.activeAlarms[0];
+        if (
+          latestAlarm &&
+          latestAlarm.status === "ACTIVE" &&
+          latestAlarm.severity === "CRITICAL" &&
+          latestAlarm.id !== lastAlarmIdRef.current
+        ) {
+          lastAlarmIdRef.current = latestAlarm.id;
+          IndustrialAudio.playAlarmBeep();
+        }
+      } catch {
+        // Ignore keepalive or malformed frame
+      }
+    };
+
+    es.onerror = () => {
+      setStreamStatus("RECONNECTING");
+    };
+
+    return () => {
+      es.close();
+    };
+  }, []);
+
+  async function sendDeviceCommand(payload: {
+    deviceCode: "MTR-01" | "PMP-01" | "VLV-01" | "FAN-01";
+    powerOn?: boolean;
+    frequencyHz?: number;
+    valvePercent?: number;
+    fanSpeed?: number;
+  }) {
+    if (!canControl) {
+      toast("Tài khoản VIEWER chỉ được giám sát, không có quyền gửi lệnh OT.", "warning");
+      return;
+    }
+    IndustrialAudio.playCommandClick();
+    setBusyAction(true);
+    try {
+      const res = await fetch("/api/control/command", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json()) as { error?: string; snapshot?: PlantSnapshot };
+      if (!res.ok) {
+        toast(json.error || "Không thể gửi lệnh.", "warning");
+        return;
+      }
+      if (json.snapshot) {
+        setSnapshot(json.snapshot);
+        syncSlidersFromSnapshot(json.snapshot);
+      }
+      toast(`Đã thực thi lệnh điều khiển trên ${payload.deviceCode}`, "success");
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function injectFault(
+    faultType: "MOTOR_JAM_OVERHEAT" | "TOXIC_GAS_LEAK" | "BEARING_DEGRADATION" | "CLEAR_FAULTS"
+  ) {
+    if (!canControl) {
+      toast("Tài khoản VIEWER không được kích hoạt sự cố thử nghiệm.", "warning");
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const res = await fetch("/api/control/fault-inject", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ faultType }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        interlockTriggered?: boolean;
+        interlockLatencyMs?: number;
+        actionsTaken?: string[];
+        snapshot?: PlantSnapshot;
+      };
+      if (!res.ok) {
+        toast(json.error || "Lỗi giả lập sự cố.", "warning");
+        return;
+      }
+      if (json.snapshot) {
+        setSnapshot(json.snapshot);
+        syncSlidersFromSnapshot(json.snapshot);
+      }
+
+      if (faultType === "CLEAR_FAULTS") {
+        toast("Đã khôi phục toàn bộ nhà máy về trạng thái vận hành bình thường!", "success");
+      } else if (json.interlockTriggered) {
+        IndustrialAudio.playAlarmBeep();
+        toast(
+          `AUTO-INTERLOCK KÍCH HOẠT TRONG ${json.interlockLatencyMs}ms: ${(json.actionsTaken || []).join("; ")}`,
+          "warning"
+        );
+      } else {
+        toast(`Đã bơm sự cố ${faultType} để theo dõi bảo trì dự đoán.`, "info");
+      }
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleEStop(action: "TRIGGER" | "RESET") {
+    setBusyAction(true);
+    try {
+      const res = await fetch("/api/control/estop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          confirmationCode: action === "TRIGGER" ? eStopConfirmInput : "RESET",
+        }),
+      });
+      const json = (await res.json()) as { error?: string; snapshot?: PlantSnapshot };
+      if (!res.ok) {
+        toast(json.error || "Xác nhận E-STOP không thành công.", "warning");
+        return;
+      }
+      if (json.snapshot) {
+        setSnapshot(json.snapshot);
+        syncSlidersFromSnapshot(json.snapshot);
+      }
+      setEStopModalOpen(false);
+      setEStopConfirmInput("");
+      if (action === "TRIGGER") {
+        IndustrialAudio.playAlarmBeep();
+        toast("ĐÃ KÍCH HOẠT E-STOP TOÀN PHÂN KHU A!", "warning");
+      } else {
+        toast("Đã Reset trạng thái E-STOP. Có thể khởi động lại thiết bị.", "success");
+      }
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Top Status & E-STOP Strip */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Badge variant={streamStatus === "LIVE" ? "success" : "warning"}>
+              <span className="h-2 w-2 rounded-full bg-current animate-pulse" />
+              {streamStatus === "LIVE" ? "SSE STREAMING 1s" : "ĐANG KẾT NỐI LẠI..."}
+            </Badge>
+            <Badge variant="default">
+              Chế độ Bản sao số (Virtual PLC 100%)
+            </Badge>
+            {snapshot.lastInterlockLatencyMs !== null && (
+              <Badge variant="destructive">
+                Khóa Liên động phản hồi: {snapshot.lastInterlockLatencyMs}ms (&lt;500ms)
+              </Badge>
+            )}
+          </div>
+          <h1 className="text-xl sm:text-2xl font-extrabold mt-1">
+            Trung tâm Điều hành SCADA &amp; Digital Twin
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {!canControl && (
+            <Badge variant="warning" className="px-3 py-1.5">
+              <Lock className="h-3.5 w-3.5" />
+              Chế độ VIEWER (Chỉ giám sát)
+            </Badge>
+          )}
+          {snapshot.eStopActive ? (
+            <Button
+              variant="outline"
+              disabled={!canControl || busyAction}
+              onClick={() => void handleEStop("RESET")}
+              className="border-emerald-500 text-emerald-500 font-bold"
+            >
+              <RotateCcw className="h-4 w-4" />
+              Reset E-STOP
+            </Button>
+          ) : (
+            <Button
+              variant="destructive"
+              disabled={!canControl || busyAction}
+              onClick={() => setEStopModalOpen(true)}
+              className="font-extrabold shadow-lg shadow-rose-600/30"
+            >
+              <OctagonAlert className="h-4 w-4" />
+              DỪNG KHẨN CẤP (E-STOP)
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Auto-Interlock Banner */}
+      {snapshot.lastInterlockMessage && (
+        <div className="rounded-2xl border-2 border-rose-500/60 bg-rose-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 text-rose-500 shrink-0 mt-0.5 animate-bounce" />
+            <div className="text-xs sm:text-sm">
+              <p className="font-extrabold text-rose-500">
+                AUTO-INTERLOCK ĐÃ CAN THIỆP ({snapshot.lastInterlockLatencyMs}ms &lt; 500ms)
+              </p>
+              <p className="text-muted-foreground mt-0.5">{snapshot.lastInterlockMessage}</p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canControl || busyAction}
+            onClick={() => void injectFault("CLEAR_FAULTS")}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Khôi phục hệ thống
+          </Button>
+        </div>
+      )}
+
+      {/* Digital Twin P&ID */}
+      <DigitalTwinPid snapshot={snapshot} />
+
+      {/* Control Deck + Fault Injection + Live Devices */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        {/* Remote Actuator Control Deck (Left 7 cols) */}
+        <Card className="xl:col-span-7">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Sliders className="h-5 w-5 text-primary" />
+              Bảng Điều khiển Thiết bị Phân khu A (OT Bi-directional)
+            </CardTitle>
+            <CardDescription>
+              Mọi thao tác gửi thẳng xuống Edge Engine và ghi vết vào ControlAuditLog
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            {/* Relay Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* MTR-01 Relay */}
+              <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs">MTR-01 Động cơ</span>
+                  <Badge variant={motor?.controlState.powerOn ? "success" : "destructive"} className="text-[10px]">
+                    {motor?.status}
+                  </Badge>
+                </div>
+                <Button
+                  size="sm"
+                  variant={motor?.controlState.powerOn ? "destructive" : "default"}
+                  disabled={!canControl || busyAction}
+                  onClick={() =>
+                    void sendDeviceCommand({
+                      deviceCode: "MTR-01",
+                      powerOn: !motor?.controlState.powerOn,
+                    })
+                  }
+                  className="w-full"
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  {motor?.controlState.powerOn ? "Tắt Động cơ" : "Bật Động cơ"}
+                </Button>
+              </div>
+
+              {/* PMP-01 Relay */}
+              <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs">PMP-01 Bơm Cao áp</span>
+                  <Badge variant={pump?.controlState.powerOn ? "success" : "secondary"} className="text-[10px]">
+                    {pump?.status}
+                  </Badge>
+                </div>
+                <Button
+                  size="sm"
+                  variant={pump?.controlState.powerOn ? "destructive" : "default"}
+                  disabled={!canControl || busyAction}
+                  onClick={() =>
+                    void sendDeviceCommand({
+                      deviceCode: "PMP-01",
+                      powerOn: !pump?.controlState.powerOn,
+                    })
+                  }
+                  className="w-full"
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  {pump?.controlState.powerOn ? "Tắt Bơm" : "Bật Bơm"}
+                </Button>
+              </div>
+
+              {/* FAN-01 Relay */}
+              <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs">FAN-01 Quạt Hút</span>
+                  <Badge variant={fan?.controlState.powerOn ? "success" : "secondary"} className="text-[10px]">
+                    {fan?.status}
+                  </Badge>
+                </div>
+                <Button
+                  size="sm"
+                  variant={fan?.controlState.powerOn ? "destructive" : "default"}
+                  disabled={!canControl || busyAction}
+                  onClick={() =>
+                    void sendDeviceCommand({
+                      deviceCode: "FAN-01",
+                      powerOn: !fan?.controlState.powerOn,
+                      fanSpeed: fan?.controlState.powerOn ? 0 : 85,
+                    })
+                  }
+                  className="w-full"
+                >
+                  <Wind className="h-3.5 w-3.5" />
+                  {fan?.controlState.powerOn ? "Tắt Quạt Hút" : "Bật Quạt Hút"}
+                </Button>
+              </div>
+            </div>
+
+            {/* Sliders: VFD Frequency Hz + Valve Open % */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span>Tần số Biến tần (MTR-01)</span>
+                  <span className="font-mono text-primary">{freqSlider} Hz ({freqSlider * 30} RPM)</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={60}
+                  value={freqSlider}
+                  disabled={!canControl}
+                  onMouseDown={() => {
+                    isDraggingFreqRef.current = true;
+                  }}
+                  onTouchStart={() => {
+                    isDraggingFreqRef.current = true;
+                  }}
+                  onChange={(e) => setFreqSlider(Number(e.target.value))}
+                  onMouseUp={() => {
+                    isDraggingFreqRef.current = false;
+                    void sendDeviceCommand({ deviceCode: "MTR-01", frequencyHz: freqSlider });
+                  }}
+                  onTouchEnd={() => {
+                    isDraggingFreqRef.current = false;
+                    void sendDeviceCommand({ deviceCode: "MTR-01", frequencyHz: freqSlider });
+                  }}
+                  className="w-full accent-cyan-500 cursor-pointer"
+                />
+                <div className="flex justify-between">
+                  <span className="text-[11px] text-muted-foreground">0 Hz – 60 Hz</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!canControl || busyAction}
+                    onClick={() =>
+                      void sendDeviceCommand({ deviceCode: "MTR-01", frequencyHz: freqSlider })
+                    }
+                  >
+                    Áp dụng Hz
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span>Độ mở Van Làm mát (VLV-01)</span>
+                  <span className="font-mono text-cyan-500">{valveSlider}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={valveSlider}
+                  disabled={!canControl}
+                  onMouseDown={() => {
+                    isDraggingValveRef.current = true;
+                  }}
+                  onTouchStart={() => {
+                    isDraggingValveRef.current = true;
+                  }}
+                  onChange={(e) => setValveSlider(Number(e.target.value))}
+                  onMouseUp={() => {
+                    isDraggingValveRef.current = false;
+                    void sendDeviceCommand({ deviceCode: "VLV-01", valvePercent: valveSlider });
+                  }}
+                  onTouchEnd={() => {
+                    isDraggingValveRef.current = false;
+                    void sendDeviceCommand({ deviceCode: "VLV-01", valvePercent: valveSlider });
+                  }}
+                  className="w-full accent-cyan-500 cursor-pointer"
+                />
+                <div className="flex justify-between">
+                  <span className="text-[11px] text-muted-foreground">0% (Đóng) – 100% (Mở hết)</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!canControl || busyAction}
+                    onClick={() =>
+                      void sendDeviceCommand({ deviceCode: "VLV-01", valvePercent: valveSlider })
+                    }
+                  >
+                    Áp dụng Van %
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Fault Injection Panel for Judges (Right 5 cols) */}
+        <Card className="xl:col-span-5 border-amber-500/35">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-amber-500">
+              <Flame className="h-5 w-5" />
+              Kiểm thử Sự cố &amp; Khóa Liên động (Dành cho Ban Giám Khảo)
+            </CardTitle>
+            <CardDescription>
+              Giả lập sự cố thực tế để chứng minh Auto-Interlock ngắt máy &amp; xử lý trong &lt; 500ms
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2.5">
+            <Button
+              variant="outline"
+              disabled={!canControl || busyAction}
+              onClick={() => void injectFault("MOTOR_JAM_OVERHEAT")}
+              className="w-full justify-between border-rose-500/40 hover:bg-rose-500/10"
+            >
+              <span>🔥 Kẹt động cơ gây quá nhiệt (&gt; 95°C)</span>
+              <Badge variant="destructive" className="text-[10px]">Auto-Trip</Badge>
+            </Button>
+
+            <Button
+              variant="outline"
+              disabled={!canControl || busyAction}
+              onClick={() => void injectFault("TOXIC_GAS_LEAK")}
+              className="w-full justify-between border-amber-500/40 hover:bg-amber-500/10"
+            >
+              <span>☠️ Rò rỉ khí độc CO &gt; 50 ppm trong xưởng</span>
+              <Badge variant="warning" className="text-[10px]">Auto-Fan 100%</Badge>
+            </Button>
+
+            <Button
+              variant="outline"
+              disabled={!canControl || busyAction}
+              onClick={() => void injectFault("BEARING_DEGRADATION")}
+              className="w-full justify-between"
+            >
+              <span>📳 Mòn vòng bi tăng độ rung (&gt; 7 mm/s)</span>
+              <Badge variant="default" className="text-[10px]">Predictive Alert</Badge>
+            </Button>
+
+            <Button
+              variant="secondary"
+              disabled={!canControl || busyAction}
+              onClick={() => void injectFault("CLEAR_FAULTS")}
+              className="w-full mt-2"
+            >
+              <RotateCcw className="h-4 w-4" />
+              Xóa sự cố &amp; Khôi phục Trạng thái Chuẩn
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* 8 Devices Live Matrix */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Activity className="h-5 w-5 text-primary" />
+            Trạng thái 8 Thiết bị &amp; Cảm biến Công nghiệp Thời gian thực
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {snapshot.devices.map((dev) => {
+              const isDanger = dev.status === "FAULT" || dev.status === "INTERLOCK_TRIPPED";
+              const isWarn = dev.status === "WARNING";
+              return (
+                <div
+                  key={dev.deviceCode}
+                  className={`rounded-xl border p-3.5 space-y-2 transition ${
+                    isDanger
+                      ? "border-rose-500/60 bg-rose-500/10"
+                      : isWarn
+                      ? "border-amber-500/50 bg-amber-500/5"
+                      : "bg-muted/20"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-extrabold text-primary">
+                      {dev.deviceCode}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {dev.isHardwareLive && (
+                        <Badge variant="success" className="text-[9px] px-1.5">
+                          <Cpu className="h-2.5 w-2.5" /> ESP32
+                        </Badge>
+                      )}
+                      <Badge
+                        variant={isDanger ? "destructive" : isWarn ? "warning" : dev.status === "RUNNING" ? "success" : "secondary"}
+                        className="text-[9px]"
+                      >
+                        {dev.status}
+                      </Badge>
+                    </div>
+                  </div>
+                  <p className="text-xs font-bold truncate">{dev.name}</p>
+                  <div className="text-[11px] font-mono text-muted-foreground space-y-0.5 tabular-nums">
+                    {Object.entries(dev.metrics).map(([k, v]) => (
+                      <div key={k} className="flex justify-between">
+                        <span>{k}:</span>
+                        <strong className="text-foreground">{v}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 2-Step E-STOP Safety Confirmation Modal */}
+      {eStopModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border-2 border-rose-500 bg-card p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3 text-rose-500">
+              <OctagonAlert className="h-8 w-8 shrink-0" />
+              <div>
+                <h3 className="text-lg font-extrabold">XÁC NHẬN DỪNG KHẨN CẤP 2 BƯỚC</h3>
+                <p className="text-xs text-muted-foreground">
+                  Lệnh E-STOP sẽ ngắt điện toàn bộ Phân khu A và mở Van xả áp 100%.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase text-muted-foreground">
+                Nhập chính xác chữ <code className="text-rose-500 font-mono">ESTOP</code> để xác nhận:
+              </label>
+              <Input
+                value={eStopConfirmInput}
+                onChange={(e) => setEStopConfirmInput(e.target.value)}
+                placeholder="ESTOP"
+                className="font-mono uppercase font-bold"
+                autoFocus
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setEStopModalOpen(false)}>
+                Hủy
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={busyAction || eStopConfirmInput.trim().toUpperCase() !== "ESTOP"}
+                onClick={() => void handleEStop("TRIGGER")}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                KÍCH HOẠT E-STOP NGAY
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

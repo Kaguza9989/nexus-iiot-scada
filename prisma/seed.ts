@@ -1,0 +1,376 @@
+import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
+
+const prisma = new PrismaClient();
+
+async function main() {
+  console.log("⚙️ Đang khởi tạo dữ liệu mẫu NEXUS SCADA IIoT...");
+
+  await prisma.controlAuditLog.deleteMany();
+  await prisma.alarmEvent.deleteMany();
+  await prisma.telemetryReading.deleteMany();
+  await prisma.automationRule.deleteMany();
+  await prisma.device.deleteMany();
+  await prisma.user.deleteMany();
+
+  const passwordHash = await bcrypt.hash("Nexus@2026!", 10);
+
+  // 1. 3 Tài khoản RBAC chuẩn Công nghiệp OT/IT
+  const director = await prisma.user.create({
+    data: {
+      email: "director@nexus-iiot.vn",
+      passwordHash,
+      fullName: "TS. Trần Quốc Việt",
+      role: "PLANT_DIRECTOR",
+      department: "Ban Giám đốc Nhà máy",
+      badgeCode: "DIR-001",
+    },
+  });
+
+  const engineer = await prisma.user.create({
+    data: {
+      email: "engineer@nexus-iiot.vn",
+      passwordHash,
+      fullName: "KS. Lê Minh Đức",
+      role: "CONTROL_ENGINEER",
+      department: "Phòng Tự động hóa & SCADA",
+      badgeCode: "ENG-104",
+    },
+  });
+
+  await prisma.user.create({
+    data: {
+      email: "viewer@nexus-iiot.vn",
+      passwordHash,
+      fullName: "Nguyễn Thị Lan Anh",
+      role: "VIEWER",
+      department: "Phòng An toàn Môi trường (HSE)",
+      badgeCode: "HSE-209",
+    },
+  });
+
+  // 2. 8 Thiết bị & Cảm biến Công nghiệp thuộc 2 Phân khu
+  const deviceSpecs = [
+    {
+      deviceCode: "MTR-01",
+      name: "Động cơ Chính & Biến tần Trục A",
+      zone: "ZONE_A",
+      deviceType: "MOTOR_VFD",
+      protocol: "MODBUS_TCP",
+      status: "RUNNING",
+      deviceToken: "nxs_esp32_mtr01_2026",
+      controlState: { powerOn: true, frequencyHz: 42 },
+      metrics: { temperatureC: 62.4, vibrationMmS: 2.25, rpm: 1260, currentAmp: 13.4 },
+    },
+    {
+      deviceCode: "PMP-01",
+      name: "Hệ thống Bơm Cao áp & Bồn Áp suất",
+      zone: "ZONE_A",
+      deviceType: "PUMP_TANK",
+      protocol: "MODBUS_TCP",
+      status: "RUNNING",
+      deviceToken: "nxs_esp32_pmp01_2026",
+      controlState: { powerOn: true },
+      metrics: { pressureBar: 4.85, flowRateLpm: 142.0, tankLevelPct: 66.5 },
+    },
+    {
+      deviceCode: "VLV-01",
+      name: "Van Xả & Làm mát Điện từ",
+      zone: "ZONE_A",
+      deviceType: "SOLENOID_VALVE",
+      protocol: "OPC_UA",
+      status: "RUNNING",
+      deviceToken: "nxs_esp32_vlv01_2026",
+      controlState: { valvePercent: 35 },
+      metrics: { valveOpenPct: 35 },
+    },
+    {
+      deviceCode: "FAN-01",
+      name: "Quạt Hút Khẩn cấp Phân xưởng",
+      zone: "ZONE_A",
+      deviceType: "EXHAUST_FAN",
+      protocol: "MQTT_ESP32",
+      status: "STOPPED",
+      deviceToken: "nxs_esp32_fan01_2026",
+      controlState: { powerOn: false, fanSpeed: 0 },
+      metrics: { rpm: 0 },
+    },
+    {
+      deviceCode: "ENV-PM25",
+      name: "Cảm biến Bụi mịn PM2.5 Nhà xưởng",
+      zone: "ZONE_B",
+      deviceType: "PM25_SENSOR",
+      protocol: "MQTT_ESP32",
+      status: "RUNNING",
+      deviceToken: "nxs_esp32_pm25_2026",
+      controlState: {},
+      metrics: { pm25UgM3: 24.8 },
+    },
+    {
+      deviceCode: "ENV-GAS",
+      name: "Cảm biến Khí độc CO / NH3",
+      zone: "ZONE_B",
+      deviceType: "GAS_SENSOR",
+      protocol: "MQTT_ESP32",
+      status: "RUNNING",
+      deviceToken: "nxs_esp32_env_gas_2026",
+      controlState: {},
+      metrics: { coPpm: 8.2, nh3Ppm: 4.1 },
+    },
+    {
+      deviceCode: "ENV-COLD",
+      name: "Cảm biến Nhiệt - Ẩm Kho lạnh",
+      zone: "ZONE_B",
+      deviceType: "COLD_ROOM",
+      protocol: "MQTT_ESP32",
+      status: "RUNNING",
+      deviceToken: "nxs_esp32_cold_2026",
+      controlState: {},
+      metrics: { temperatureC: -18.4, humidityPct: 61.5 },
+    },
+    {
+      deviceCode: "ENV-WW",
+      name: "Trạm Quan trắc Nước thải Đầu ra",
+      zone: "ZONE_B",
+      deviceType: "WASTEWATER",
+      protocol: "MODBUS_TCP",
+      status: "RUNNING",
+      deviceToken: "nxs_esp32_ww_2026",
+      controlState: {},
+      metrics: { phLevel: 7.12, wastewaterFlowLpm: 54.0 },
+    },
+  ];
+
+  const createdDevices: Record<string, { id: string; zone: string }> = {};
+  for (const spec of deviceSpecs) {
+    const dev = await prisma.device.create({
+      data: {
+        deviceCode: spec.deviceCode,
+        name: spec.name,
+        zone: spec.zone,
+        deviceType: spec.deviceType,
+        protocol: spec.protocol,
+        status: spec.status,
+        isOnline: true,
+        isHardwareLive: false,
+        deviceToken: spec.deviceToken,
+        controlStateJson: JSON.stringify(spec.controlState),
+        lastMetricsJson: JSON.stringify(spec.metrics),
+      },
+    });
+    createdDevices[spec.deviceCode] = { id: dev.id, zone: dev.zone };
+  }
+
+  // 3. 4 Luật Tự động hóa & Khóa Liên động (Automation Rules Engine)
+  await prisma.automationRule.createMany({
+    data: [
+      {
+        name: "Mở Van Làm mát khi Động cơ nóng",
+        description: "Tự động mở Van VLV-01 100% khi nhiệt độ động cơ vượt ngưỡng 85°C.",
+        enabled: true,
+        sourceDeviceCode: "MTR-01",
+        metricKey: "temperatureC",
+        operator: ">",
+        threshold: 85,
+        targetDeviceCode: "VLV-01",
+        targetAction: "OPEN_VALVE_100",
+        severity: "WARNING",
+        cooldownSec: 10,
+        triggerCount: 2,
+        createdById: engineer.id,
+      },
+      {
+        name: "Khóa Liên động Chống Cháy Động cơ",
+        description: "Ngắt rơ-le động cơ MTR-01 khẩn cấp khi nhiệt độ vượt ngưỡng nguy hiểm 95°C.",
+        enabled: true,
+        sourceDeviceCode: "MTR-01",
+        metricKey: "temperatureC",
+        operator: ">",
+        threshold: 95,
+        targetDeviceCode: "MTR-01",
+        targetAction: "STOP_MOTOR",
+        severity: "CRITICAL",
+        cooldownSec: 10,
+        triggerCount: 1,
+        createdById: director.id,
+      },
+      {
+        name: "Kích hoạt Quạt Hút Rò rỉ Khí độc CO",
+        description: "Tự động bật Quạt hút FAN-01 công suất 100% khi nồng độ CO vượt 35 ppm.",
+        enabled: true,
+        sourceDeviceCode: "ENV-GAS",
+        metricKey: "coPpm",
+        operator: ">",
+        threshold: 35,
+        targetDeviceCode: "FAN-01",
+        targetAction: "START_EXHAUST_FAN",
+        severity: "CRITICAL",
+        cooldownSec: 10,
+        triggerCount: 1,
+        createdById: engineer.id,
+      },
+      {
+        name: "Cảnh báo Sớm Mòn Vòng bi (ISO 10816)",
+        description: "Cảnh báo Bảo trì dự đoán khi độ rung trục chính vượt 6.5 mm/s.",
+        enabled: true,
+        sourceDeviceCode: "MTR-01",
+        metricKey: "vibrationMmS",
+        operator: ">",
+        threshold: 6.5,
+        targetDeviceCode: "MTR-01",
+        targetAction: "TRIGGER_ALARM_ONLY",
+        severity: "WARNING",
+        cooldownSec: 15,
+        triggerCount: 3,
+        createdById: engineer.id,
+      },
+    ],
+  });
+
+  // 4. Lịch sử Chuỗi Thời Gian (Time-Series Readings) trong 30 phút gần nhất
+  const now = Date.now();
+  const readingsBatch = [];
+
+  for (let i = 35; i >= 0; i--) {
+    const ts = new Date(now - i * 30_000);
+    const wave = Math.sin(i * 0.35);
+
+    readingsBatch.push(
+      {
+        deviceId: createdDevices["MTR-01"].id,
+        zone: "ZONE_A",
+        source: "SIMULATOR",
+        temperatureC: Number((61.5 + wave * 2.4).toFixed(1)),
+        vibrationMmS: Number((2.15 + Math.abs(wave) * 0.45).toFixed(2)),
+        rpm: Math.round(1255 + wave * 18),
+        currentAmp: Number((13.2 + wave * 0.6).toFixed(1)),
+        recordedAt: ts,
+      },
+      {
+        deviceId: createdDevices["PMP-01"].id,
+        zone: "ZONE_A",
+        source: "SIMULATOR",
+        pressureBar: Number((4.8 + wave * 0.25).toFixed(2)),
+        flowRateLpm: Number((141 + wave * 5.2).toFixed(1)),
+        tankLevelPct: Number((66 + wave * 2.1).toFixed(1)),
+        recordedAt: ts,
+      },
+      {
+        deviceId: createdDevices["ENV-PM25"].id,
+        zone: "ZONE_B",
+        source: "SIMULATOR",
+        pm25UgM3: Number((24.2 + wave * 3.1).toFixed(1)),
+        recordedAt: ts,
+      },
+      {
+        deviceId: createdDevices["ENV-GAS"].id,
+        zone: "ZONE_B",
+        source: "SIMULATOR",
+        coPpm: Number((8.1 + Math.abs(wave) * 1.4).toFixed(1)),
+        nh3Ppm: Number((4.0 + Math.abs(wave) * 0.6).toFixed(1)),
+        recordedAt: ts,
+      },
+      {
+        deviceId: createdDevices["ENV-COLD"].id,
+        zone: "ZONE_B",
+        source: "SIMULATOR",
+        temperatureC: Number((-18.5 + wave * 0.4).toFixed(1)),
+        humidityPct: Number((61.2 + wave * 1.5).toFixed(1)),
+        recordedAt: ts,
+      },
+      {
+        deviceId: createdDevices["ENV-WW"].id,
+        zone: "ZONE_B",
+        source: "SIMULATOR",
+        phLevel: Number((7.12 + wave * 0.14).toFixed(2)),
+        wastewaterFlowLpm: Number((53 + wave * 3.8).toFixed(1)),
+        recordedAt: ts,
+      }
+    );
+  }
+
+  await prisma.telemetryReading.createMany({ data: readingsBatch });
+
+  // 5. Lịch sử Cảnh báo & Nhật ký Điều khiển OT
+  await prisma.alarmEvent.createMany({
+    data: [
+      {
+        deviceId: createdDevices["MTR-01"].id,
+        deviceCode: "MTR-01",
+        zone: "ZONE_A",
+        severity: "WARNING",
+        title: "Kiểm tra định kỳ độ rung vòng bi",
+        message: "Độ rung trục chính đạt 4.7 mm/s trong ca sáng trước khi bôi trơn.",
+        metricKey: "vibrationMmS",
+        metricValue: 4.7,
+        threshold: 4.5,
+        autoActionTaken: "Cảnh báo kỹ sư bảo trì",
+        status: "RESOLVED",
+        acknowledgedBy: engineer.email,
+        acknowledgedAt: new Date(now - 3600_000),
+        resolvedAt: new Date(now - 2400_000),
+      },
+      {
+        deviceId: createdDevices["ENV-WW"].id,
+        deviceCode: "ENV-WW",
+        zone: "ZONE_B",
+        severity: "INFO",
+        title: "Hiệu chuẩn đầu dò pH Trạm nước thải",
+        message: "Đã hoàn tất hiệu chuẩn dung dịch chuẩn pH 7.00 đạt chuẩn QCVN 40:2011.",
+        status: "RESOLVED",
+        acknowledgedBy: director.email,
+        acknowledgedAt: new Date(now - 7200_000),
+        resolvedAt: new Date(now - 7000_000),
+      },
+    ],
+  });
+
+  await prisma.controlAuditLog.createMany({
+    data: [
+      {
+        actorId: director.id,
+        actorEmail: director.email,
+        actorRole: director.role,
+        action: "AUTH_LOGIN_SUCCESS",
+        source: "OPERATOR_HMI",
+        ipAddress: "10.10.2.15",
+        severity: "INFO",
+      },
+      {
+        actorId: engineer.id,
+        actorEmail: engineer.email,
+        actorRole: engineer.role,
+        action: "SET_MTR-01",
+        targetDeviceCode: "MTR-01",
+        previousStateJson: JSON.stringify({ powerOn: true, frequencyHz: 38 }),
+        newStateJson: JSON.stringify({ powerOn: true, frequencyHz: 42 }),
+        source: "OPERATOR_HMI",
+        ipAddress: "10.10.2.28",
+        severity: "INFO",
+      },
+      {
+        actorId: engineer.id,
+        actorEmail: engineer.email,
+        actorRole: engineer.role,
+        action: "SET_VLV-01",
+        targetDeviceCode: "VLV-01",
+        previousStateJson: JSON.stringify({ valvePercent: 25 }),
+        newStateJson: JSON.stringify({ valvePercent: 35 }),
+        source: "OPERATOR_HMI",
+        ipAddress: "10.10.2.28",
+        severity: "INFO",
+      },
+    ],
+  });
+
+  console.log("✅ Seed hoàn tất: 3 Tài khoản OT/IT, 8 Thiết bị IIoT, 4 Luật Tự động hóa, 216 Điểm dữ liệu Time-series!");
+}
+
+main()
+  .catch((e) => {
+    console.error("❌ Lỗi seed dữ liệu:", e);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

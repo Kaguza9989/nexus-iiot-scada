@@ -1,0 +1,140 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  fullName     String
+  role         String   @default("VIEWER") // PLANT_DIRECTOR | CONTROL_ENGINEER | VIEWER
+  department   String   @default("Vận hành Nhà máy")
+  badgeCode    String   @default("NXS-001")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  auditLogs ControlAuditLog[]
+  rules     AutomationRule[]
+}
+
+model Device {
+  id               String    @id @default(cuid())
+  deviceCode       String    @unique
+  name             String
+  zone             String    // ZONE_A | ZONE_B
+  deviceType       String    // MOTOR_VFD | PUMP_TANK | SOLENOID_VALVE | EXHAUST_FAN | PM25_SENSOR | GAS_SENSOR | COLD_ROOM | WASTEWATER
+  protocol         String    @default("MODBUS_TCP") // MODBUS_TCP | MQTT_ESP32 | OPC_UA
+  status           String    @default("RUNNING") // RUNNING | STOPPED | WARNING | FAULT | INTERLOCK_TRIPPED
+  isOnline         Boolean   @default(true)
+  isHardwareLive   Boolean   @default(false)
+  deviceToken      String    @unique
+  controlStateJson String    @default("{}")
+  lastMetricsJson  String    @default("{}")
+  lastHeartbeatAt  DateTime  @default(now())
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  readings TelemetryReading[]
+  alarms   AlarmEvent[]
+
+  @@index([zone, status])
+}
+
+model TelemetryReading {
+  id                String   @id @default(cuid())
+  deviceId          String
+  zone              String
+  source            String   @default("SIMULATOR") // SIMULATOR | ESP32_HARDWARE
+  temperatureC      Float?
+  vibrationMmS      Float?
+  rpm               Float?
+  currentAmp        Float?
+  pressureBar       Float?
+  flowRateLpm       Float?
+  tankLevelPct      Float?
+  valveOpenPct      Float?
+  pm25UgM3          Float?
+  coPpm             Float?
+  nh3Ppm            Float?
+  humidityPct       Float?
+  phLevel           Float?
+  wastewaterFlowLpm Float?
+  recordedAt        DateTime @default(now())
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, recordedAt])
+  @@index([recordedAt])
+}
+
+model AutomationRule {
+  id               String    @id @default(cuid())
+  name             String
+  description      String?
+  enabled          Boolean   @default(true)
+  sourceDeviceCode String
+  metricKey        String
+  operator         String    @default(">") // > | >= | < | <=
+  threshold        Float
+  targetDeviceCode String
+  targetAction     String    // OPEN_VALVE_100 | STOP_MOTOR | START_EXHAUST_FAN | CLOSE_VALVE_0 | TRIGGER_ALARM_ONLY
+  severity         String    @default("CRITICAL") // INFO | WARNING | CRITICAL
+  cooldownSec      Int       @default(15)
+  lastTriggeredAt  DateTime?
+  triggerCount     Int       @default(0)
+  createdById      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([enabled, sourceDeviceCode])
+}
+
+model AlarmEvent {
+  id              String    @id @default(cuid())
+  deviceId        String
+  deviceCode      String
+  zone            String
+  severity        String    @default("WARNING") // INFO | WARNING | CRITICAL
+  title           String
+  message         String
+  metricKey       String?
+  metricValue     Float?
+  threshold       Float?
+  autoActionTaken String?
+  status          String    @default("ACTIVE") // ACTIVE | ACKNOWLEDGED | RESOLVED
+  acknowledgedBy  String?
+  acknowledgedAt  DateTime?
+  resolvedAt      DateTime?
+  createdAt       DateTime  @default(now())
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+}
+
+model ControlAuditLog {
+  id                String   @id @default(cuid())
+  actorId           String?
+  actorEmail        String?
+  actorRole         String?
+  action            String
+  targetDeviceCode  String?
+  previousStateJson String?
+  newStateJson      String?
+  source            String   @default("OPERATOR_HMI") // OPERATOR_HMI | AUTO_INTERLOCK | ESP32_EDGE
+  ipAddress         String   @default("127.0.0.1")
+  severity          String   @default("INFO") // INFO | WARN | CRITICAL
+  createdAt         DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}
