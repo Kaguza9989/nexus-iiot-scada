@@ -44,6 +44,103 @@ interface EmsOverviewData {
   zoneDistribution: Array<{ name: string; kw: number }>;
 }
 
+const EmsCharts = React.memo(function EmsCharts({
+  zoneDistribution,
+  series,
+}: {
+  zoneDistribution: EmsOverviewData["zoneDistribution"];
+  series: EmsOverviewData["series"];
+}) {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <Card className="lg:col-span-5">
+        <CardHeader>
+          <CardTitle className="text-base">So sánh Công suất tiêu thụ theo Phân khu (kW)</CardTitle>
+          <CardDescription>
+            Phân khu A (Động cơ/Bơm), Kho lạnh -18.6°C và Phân khu B
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={zoneDistribution} margin={{ top: 10, right: 16, left: -10, bottom: 10 }}>
+                <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#0f172a",
+                    borderColor: "#334155",
+                    borderRadius: "10px",
+                    color: "#f8fafc",
+                    fontSize: "12px",
+                  }}
+                />
+                <Bar
+                  dataKey="kw"
+                  name="Công suất (kW)"
+                  fill="#06b6d4"
+                  radius={[6, 6, 0, 0]}
+                  isAnimationActive={false}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="lg:col-span-7">
+        <CardHeader>
+          <CardTitle className="text-base">Xu hướng Công suất Tổng (kW) &amp; Hệ số Cos φ</CardTitle>
+          <CardDescription>Dữ liệu chuỗi thời gian lưu thực tế trong Database</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={series}>
+                <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                <XAxis dataKey="time" tick={{ fontSize: 10 }} />
+                <YAxis yAxisId="left" tick={{ fontSize: 11 }} />
+                <YAxis yAxisId="right" orientation="right" domain={[0.75, 1]} tick={{ fontSize: 11 }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#0f172a",
+                    borderColor: "#334155",
+                    borderRadius: "10px",
+                    color: "#f8fafc",
+                    fontSize: "12px",
+                  }}
+                />
+                <Legend />
+                <Line
+                  yAxisId="left"
+                  type="monotone"
+                  dataKey="totalKw"
+                  name="Tổng tải (kW)"
+                  stroke="#f59e0b"
+                  strokeWidth={2.5}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+                <Line
+                  yAxisId="right"
+                  type="monotone"
+                  dataKey="powerFactor"
+                  name="Cos φ"
+                  stroke="#10b981"
+                  strokeWidth={2.5}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+});
+
 export function EmsWorkspaceClient({
   initialData,
   canControl,
@@ -69,7 +166,7 @@ export function EmsWorkspaceClient({
 
   async function switchTariff(tariffType: "NORMAL" | "PEAK") {
     if (!canControl) {
-      toast("Tài khoản VIEWER không được chuyển biểu giá EVN.", "warning");
+      toast("Vai trò hiện tại không có quyền chuyển biểu giá EVN.", "warning");
       return;
     }
     setBusy(true);
@@ -204,68 +301,7 @@ export function EmsWorkspaceClient({
       </div>
 
       {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <Card className="lg:col-span-5">
-          <CardHeader>
-            <CardTitle className="text-base">So sánh Công suất tiêu thụ theo Phân khu (kW)</CardTitle>
-            <CardDescription>
-              Phân khu A (Động cơ/Bơm), Kho lạnh -18.6°C và Phân khu B
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={zoneDistribution} margin={{ top: 10, right: 16, left: -10, bottom: 10 }}>
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                  <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#0f172a",
-                      borderColor: "#334155",
-                      borderRadius: "10px",
-                      color: "#f8fafc",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Bar dataKey="kw" name="Công suất (kW)" fill="#06b6d4" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="lg:col-span-7">
-          <CardHeader>
-            <CardTitle className="text-base">Xu hướng Công suất Tổng (kW) &amp; Hệ số Cos φ</CardTitle>
-            <CardDescription>Dữ liệu chuỗi thời gian lưu thực tế trong Database</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={series}>
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                  <XAxis dataKey="time" tick={{ fontSize: 10 }} />
-                  <YAxis yAxisId="left" tick={{ fontSize: 11 }} />
-                  <YAxis yAxisId="right" orientation="right" domain={[0.75, 1]} tick={{ fontSize: 11 }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#0f172a",
-                      borderColor: "#334155",
-                      borderRadius: "10px",
-                      color: "#f8fafc",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Legend />
-                  <Line yAxisId="left" type="monotone" dataKey="totalKw" name="Tổng tải (kW)" stroke="#f59e0b" strokeWidth={2.5} dot={false} />
-                  <Line yAxisId="right" type="monotone" dataKey="powerFactor" name="Cos φ" stroke="#10b981" strokeWidth={2.5} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      <EmsCharts zoneDistribution={zoneDistribution} series={series} />
     </div>
   );
 }

@@ -48,6 +48,124 @@ interface PredictivePayload {
   };
 }
 
+const OscilloscopeCharts = React.memo(function OscilloscopeCharts({
+  timeSeries,
+}: {
+  timeSeries: PredictivePayload["timeSeries"];
+}) {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Activity className="h-4 w-4 text-cyan-500" />
+            Dao động Nhiệt độ (°C) &amp; Độ rung (mm/s) — MTR-01
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={timeSeries}>
+                <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                <XAxis dataKey="time" tick={{ fontSize: 10 }} />
+                <YAxis yAxisId="left" tick={{ fontSize: 11 }} />
+                <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#0f172a",
+                    borderColor: "#334155",
+                    borderRadius: "10px",
+                    color: "#f8fafc",
+                    fontSize: "12px",
+                  }}
+                />
+                <Legend />
+                <Line
+                  yAxisId="left"
+                  type="monotone"
+                  dataKey="temperatureC"
+                  name="Nhiệt độ (°C)"
+                  stroke="#f59e0b"
+                  strokeWidth={2.5}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+                <Line
+                  yAxisId="right"
+                  type="monotone"
+                  dataKey="vibrationMmS"
+                  name="Độ rung (mm/s)"
+                  stroke="#06b6d4"
+                  strokeWidth={2.5}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Activity className="h-4 w-4 text-emerald-500" />
+            Môi trường Nhà xưởng: Bụi PM2.5, CO &amp; Nước thải pH
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={timeSeries}>
+                <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                <XAxis dataKey="time" tick={{ fontSize: 10 }} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#0f172a",
+                    borderColor: "#334155",
+                    borderRadius: "10px",
+                    color: "#f8fafc",
+                    fontSize: "12px",
+                  }}
+                />
+                <Legend />
+                <Line
+                  type="monotone"
+                  dataKey="pm25UgM3"
+                  name="PM2.5 (µg/m³)"
+                  stroke="#38bdf8"
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="coPpm"
+                  name="Khí CO (ppm)"
+                  stroke="#f43f5e"
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="phLevel"
+                  name="pH Nước thải"
+                  stroke="#10b981"
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+});
+
 export function PredictiveAnalyticsClient({ initialData }: { initialData: PredictivePayload }) {
   const { toast } = useToast();
   const [data, setData] = React.useState(initialData);
@@ -149,7 +267,7 @@ export function PredictiveAnalyticsClient({ initialData }: { initialData: Predic
           <CardContent className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-xl border bg-background/70 p-3">
               <p className="text-[11px] text-muted-foreground">Sức khỏe Vòng bi</p>
-              <p className={`text-2xl font-extrabold mt-1 ${isDanger ? "text-rose-500" : "text-emerald-500"}`}>
+              <p className={`text-2xl font-extrabold mt-1 tabular-nums ${isDanger ? "text-rose-500" : "text-emerald-500"}`}>
                 {predictive.bearingHealthPct}%
               </p>
             </div>
@@ -202,15 +320,15 @@ export function PredictiveAnalyticsClient({ initialData }: { initialData: Predic
             <div className="grid grid-cols-3 gap-2 text-center text-xs">
               <div className="rounded-lg border p-2">
                 <p className="text-muted-foreground">Availability</p>
-                <p className="font-extrabold text-sm mt-0.5">{oee.availabilityPct}%</p>
+                <p className="font-extrabold text-sm mt-0.5 tabular-nums">{oee.availabilityPct}%</p>
               </div>
               <div className="rounded-lg border p-2">
                 <p className="text-muted-foreground">Performance</p>
-                <p className="font-extrabold text-sm mt-0.5">{oee.performancePct}%</p>
+                <p className="font-extrabold text-sm mt-0.5 tabular-nums">{oee.performancePct}%</p>
               </div>
               <div className="rounded-lg border p-2">
                 <p className="text-muted-foreground">Quality</p>
-                <p className="font-extrabold text-sm mt-0.5">{oee.qualityPct}%</p>
+                <p className="font-extrabold text-sm mt-0.5 tabular-nums">{oee.qualityPct}%</p>
               </div>
             </div>
           </CardContent>
@@ -218,73 +336,7 @@ export function PredictiveAnalyticsClient({ initialData }: { initialData: Predic
       </div>
 
       {/* Oscilloscope Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Activity className="h-4 w-4 text-cyan-500" />
-              Dao động Nhiệt độ (°C) &amp; Độ rung (mm/s) — MTR-01
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={timeSeries}>
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                  <XAxis dataKey="time" tick={{ fontSize: 10 }} />
-                  <YAxis yAxisId="left" tick={{ fontSize: 11 }} />
-                  <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#0f172a",
-                      borderColor: "#334155",
-                      borderRadius: "10px",
-                      color: "#f8fafc",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Legend />
-                  <Line yAxisId="left" type="monotone" dataKey="temperatureC" name="Nhiệt độ (°C)" stroke="#f59e0b" strokeWidth={2.5} dot={false} />
-                  <Line yAxisId="right" type="monotone" dataKey="vibrationMmS" name="Độ rung (mm/s)" stroke="#06b6d4" strokeWidth={2.5} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Activity className="h-4 w-4 text-emerald-500" />
-              Môi trường Nhà xưởng: Bụi PM2.5, CO &amp; Nước thải pH
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={timeSeries}>
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                  <XAxis dataKey="time" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#0f172a",
-                      borderColor: "#334155",
-                      borderRadius: "10px",
-                      color: "#f8fafc",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Legend />
-                  <Line type="monotone" dataKey="pm25UgM3" name="PM2.5 (µg/m³)" stroke="#38bdf8" strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="coPpm" name="Khí CO (ppm)" stroke="#f43f5e" strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="phLevel" name="pH Nước thải" stroke="#10b981" strokeWidth={2} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      <OscilloscopeCharts timeSeries={timeSeries} />
     </div>
   );
 }

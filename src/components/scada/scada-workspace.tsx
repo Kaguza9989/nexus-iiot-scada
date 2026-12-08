@@ -24,12 +24,16 @@ import {
   Pause,
   Gauge,
   Sparkles,
+  Map,
+  Layers,
 } from "lucide-react";
 import type { DeviceSnapshotItem, PlantSnapshot } from "@/server/engine/plant-engine";
 import type { SessionPayload } from "@/lib/auth";
 import { METRIC_DISPLAY, formatVnd } from "@/lib/utils";
 import { IndustrialAudio } from "@/lib/alarm-sound";
 import { DigitalTwinPid } from "@/components/scada/digital-twin-pid";
+import { FactoryFloorMap } from "@/components/scada/factory-floor-map";
+import { DeviceControlDrawer } from "@/components/scada/device-control-drawer";
 import { WhatIfSandbox } from "@/components/scada/what-if-sandbox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -57,6 +61,11 @@ export function ScadaWorkspaceClient({
 
   // V4.0 Deck Tabs
   const [activeDeckTab, setActiveDeckTab] = React.useState<"CONTROL" | "PID" | "WHATIF">("CONTROL");
+
+  // V5.0 View Switcher + Quick Device Drawer + Wallboard listener
+  const [canvasView, setCanvasView] = React.useState<"PID" | "FLOOR">("PID");
+  const [selectedDeviceCode, setSelectedDeviceCode] = React.useState<string | null>(null);
+  const [wallboardMode, setWallboardMode] = React.useState(false);
 
   // V4.0 Historian DVR Playback State
   const [dvrMode, setDvrMode] = React.useState<"LIVE" | "REPLAY">("LIVE");
@@ -145,6 +154,26 @@ export function ScadaWorkspaceClient({
       es.close();
     };
   }, [syncSlidersFromSnapshot]);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const devParam = params.get("device");
+    if (devParam) setSelectedDeviceCode(devParam);
+
+    const onSelectDev = (e: Event) => {
+      const code = (e as CustomEvent<string>).detail;
+      if (code) setSelectedDeviceCode(code);
+    };
+    const onWallboard = (e: Event) => {
+      setWallboardMode(Boolean((e as CustomEvent<boolean>).detail));
+    };
+    window.addEventListener("nexus-select-device", onSelectDev);
+    window.addEventListener("nexus-wallboard-change", onWallboard);
+    return () => {
+      window.removeEventListener("nexus-select-device", onSelectDev);
+      window.removeEventListener("nexus-wallboard-change", onWallboard);
+    };
+  }, []);
 
   React.useEffect(() => {
     if (dvrMode !== "REPLAY" || !dvrPlaying || dvrFrames.length === 0) return;
@@ -628,8 +657,79 @@ export function ScadaWorkspaceClient({
         )}
       </div>
 
-      {/* Digital Twin P&ID */}
-      <DigitalTwinPid snapshot={displayedSnapshot} />
+      {/* V5.0 Wallboard Live KPI Ribbon */}
+      {wallboardMode && (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="rounded-2xl border border-emerald-500/30 bg-slate-950/90 p-3.5 glow-emerald">
+            <span className="text-[11px] text-slate-400 font-semibold">Khả dụng Ca (OEE A)</span>
+            <p className="text-2xl font-extrabold font-mono tabular-nums text-emerald-400 mt-0.5">
+              {snapshot.shiftAvailabilityPct}%
+            </p>
+          </div>
+          <div className="rounded-2xl border border-cyan-500/30 bg-slate-950/90 p-3.5 glow-cyan">
+            <span className="text-[11px] text-slate-400 font-semibold">Tổng Tải Nhà máy</span>
+            <p className="text-2xl font-extrabold font-mono tabular-nums text-cyan-400 mt-0.5">
+              {snapshot.energy.totalKw} kW
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-3.5">
+            <span className="text-[11px] text-slate-400 font-semibold">Động cơ MTR-01</span>
+            <p className="text-2xl font-extrabold font-mono tabular-nums text-amber-400 mt-0.5">
+              {motorTemp.toFixed(1)}°C • {motor?.metrics.rpm ?? 0} RPM
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-3.5">
+            <span className="text-[11px] text-slate-400 font-semibold">Kho lạnh VSIP-02</span>
+            <p className="text-2xl font-extrabold font-mono tabular-nums text-sky-400 mt-0.5">
+              {(snapshot.devices.find((d) => d.deviceCode === "ENV-COLD")?.metrics.temperatureC ?? -18.6).toFixed(1)}°C
+            </p>
+          </div>
+          <div className={`rounded-2xl border p-3.5 ${snapshot.activeAlarms.length > 0 ? "border-rose-500/50 bg-rose-950/40 glow-rose" : "border-slate-800 bg-slate-950/90"}`}>
+            <span className="text-[11px] text-slate-400 font-semibold">Cảnh báo ISA-18.2</span>
+            <p className={`text-2xl font-extrabold font-mono tabular-nums mt-0.5 ${snapshot.activeAlarms.length > 0 ? "text-rose-400" : "text-emerald-400"}`}>
+              {snapshot.activeAlarms.length} Mở
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* V5.0 View Switcher (P&ID Engineering vs 2.5D Floor Plan Heatmap) */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant={canvasView === "PID" ? "default" : "outline"}
+            onClick={() => setCanvasView("PID")}
+          >
+            <Layers className="h-4 w-4" />
+            Sơ đồ P&amp;ID Kỹ thuật
+          </Button>
+          <Button
+            size="sm"
+            variant={canvasView === "FLOOR" ? "default" : "outline"}
+            onClick={() => setCanvasView("FLOOR")}
+          >
+            <Map className="h-4 w-4" />
+            Mặt bằng Phân xưởng (Floor Heatmap)
+          </Button>
+        </div>
+        <span className="text-xs text-muted-foreground">
+          Rê chuột lên thiết bị để xem thông số • Bấm trực tiếp để điều khiển nhanh
+        </span>
+      </div>
+
+      {/* Digital Twin P&ID or 2.5D Factory Floor Heatmap */}
+      {canvasView === "PID" ? (
+        <DigitalTwinPid
+          snapshot={displayedSnapshot}
+          onSelectDevice={(dev) => setSelectedDeviceCode(dev.deviceCode)}
+        />
+      ) : (
+        <FactoryFloorMap
+          snapshot={displayedSnapshot}
+          onSelectDevice={(dev) => setSelectedDeviceCode(dev.deviceCode)}
+        />
+      )}
 
       {/* V4.0 Crisp 3-Tab Engineering Deck */}
       <div className="flex items-center gap-2 flex-wrap border-b pb-3">
@@ -1331,6 +1431,23 @@ export function ScadaWorkspaceClient({
           </div>
         </div>
       )}
+      <DeviceControlDrawer
+        device={
+          selectedDeviceCode
+            ? snapshot.devices.find((d) => d.deviceCode === selectedDeviceCode) ?? null
+            : null
+        }
+        pidState={snapshot.pid}
+        canControl={canControl}
+        busyAction={busyAction}
+        onClose={() => setSelectedDeviceCode(null)}
+        onCommand={sendDeviceCommand}
+        onRequestLoto={(dev) => {
+          setLotoReasonInput("Bảo trì cơ điện / Cô lập an toàn");
+          setLotoModalDevice(dev);
+        }}
+        onReleaseLoto={(dev) => handleLotoToggle(dev, false)}
+      />
     </div>
   );
 }

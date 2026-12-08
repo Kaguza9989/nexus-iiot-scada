@@ -15,6 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/providers";
+import { ExecutiveReportModal } from "@/components/audit/executive-report-modal";
 
 interface EsgRow {
   parameter: string;
@@ -65,20 +66,33 @@ interface VerifyReport {
   envChain: { total: number; validCount: number; brokenId: string | null; latestHash: string };
 }
 
+interface LatestHandoverRow {
+  shiftName: string;
+  supervisorName: string;
+  nextEngineerName: string;
+  totalKwh: number;
+  batchesCompleted: number;
+  handoverNotes: string;
+  signedAt: string | Date;
+}
+
 export function AuditEsgClient({
   esg,
   logs,
   envLedger,
+  latestHandover,
   userRole,
 }: {
   esg: EsgRow[];
   logs: AuditRow[];
   envLedger: EnvLedgerRow[];
+  latestHandover: LatestHandoverRow | null;
   userRole: string;
 }) {
   const { toast } = useToast();
   const [verifying, setVerifying] = React.useState(false);
   const [verifyReport, setVerifyReport] = React.useState<VerifyReport | null>(null);
+  const [reportModalOpen, setReportModalOpen] = React.useState(false);
 
   const canVerify = userRole === "PLANT_DIRECTOR" || userRole === "SAFETY_AUDITOR";
 
@@ -122,9 +136,9 @@ export function AuditEsgClient({
         </div>
 
         <div className="flex items-center gap-2.5 no-print">
-          <Button variant="outline" onClick={() => window.print()}>
+          <Button variant="outline" onClick={() => setReportModalOpen(true)}>
             <Printer className="h-4 w-4" />
-            In / Xuất PDF
+            Xem trước &amp; In Báo cáo A4
           </Button>
           <a href="/api/audit/export">
             <Button>
@@ -356,6 +370,15 @@ export function AuditEsgClient({
           </div>
         </CardContent>
       </Card>
+
+      <ExecutiveReportModal
+        open={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+        esg={esg}
+        logs={logs}
+        envLedger={envLedger}
+        latestHandover={latestHandover}
+      />
     </div>
   );
 }

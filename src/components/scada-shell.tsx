@@ -24,6 +24,9 @@ import {
   RotateCcw,
   CheckCircle2,
   Clock,
+  Search,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import type { SessionPayload } from "@/lib/auth";
 import { getCurrentShiftInfo, ROLE_LABELS } from "@/lib/utils";
@@ -34,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AiAdvisorDrawer } from "@/components/scada/ai-advisor-drawer";
 import { ShiftHandoverDrawer } from "@/components/scada/shift-handover-drawer";
+import { CommandPalette } from "@/components/scada/command-palette";
 
 const NAV_ITEMS = [
   {
@@ -92,9 +96,11 @@ export function ScadaShell({
   const [soundOn, setSoundOn] = React.useState(true);
   const [clock, setClock] = React.useState("");
 
-  // Global Topbar E-STOP + AI Advisor + Shift Handover state
+  // Global Topbar E-STOP + AI Advisor + Shift Handover + V5.0 Palette/Wallboard state
   const [advisorOpen, setAdvisorOpen] = React.useState(false);
   const [shiftOpen, setShiftOpen] = React.useState(false);
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [wallboardMode, setWallboardMode] = React.useState(false);
   const shiftInfo = getCurrentShiftInfo();
   const [eStopActive, setEStopActive] = React.useState(false);
   const [eStopModalOpen, setEStopModalOpen] = React.useState(false);
@@ -137,6 +143,43 @@ export function ScadaShell({
     const id = setInterval(() => void syncSnapshot(), 4000);
     return () => clearInterval(id);
   }, []);
+
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  function toggleWallboardMode() {
+    setWallboardMode((prev) => {
+      const next = !prev;
+      window.dispatchEvent(new CustomEvent("nexus-wallboard-change", { detail: next }));
+      if (next) {
+        try {
+          if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+            void document.documentElement.requestFullscreen();
+          }
+        } catch {
+          // ignore fullscreen policy restriction
+        }
+        toast("Đã bật Chế độ Trình chiếu Wallboard toàn màn hình!", "info");
+      } else {
+        try {
+          if (document.exitFullscreen && document.fullscreenElement) {
+            void document.exitFullscreen();
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  }
 
   function toggleSound() {
     const next = !soundOn;
@@ -198,11 +241,11 @@ export function ScadaShell({
         />
       )}
 
-      {/* Left SCADA Sidebar */}
+      {/* Left SCADA Sidebar (collapsed in Wallboard Mode) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-72 border-r bg-card flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
-          mobileOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
+        className={`fixed inset-y-0 left-0 z-50 w-72 border-r border-border/80 bg-card/85 backdrop-blur-xl flex flex-col transition-transform duration-200 ${
+          wallboardMode ? "hidden" : "lg:static lg:translate-x-0"
+        } ${mobileOpen ? "translate-x-0" : "-translate-x-full"}`}
       >
         <div className="p-5 border-b flex items-center justify-between">
           <Link href="/" className="flex items-center gap-3">
@@ -213,7 +256,7 @@ export function ScadaShell({
               <div className="flex items-center gap-1.5">
                 <span className="font-extrabold text-lg tracking-tight">NEXUS</span>
                 <Badge variant="default" className="text-[10px] px-1.5 py-0">
-                  V4.0
+                  V5.0
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">IIoT • MES • EMS • CMMS</p>
@@ -320,7 +363,7 @@ export function ScadaShell({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-extrabold">NEXUS SCADA V4.0</span>
+                <span className="text-sm font-extrabold">NEXUS SCADA V5.0</span>
                 <Badge
                   variant={
                     session.role === "VIEWER"
@@ -347,8 +390,39 @@ export function ScadaShell({
             <Button
               size="sm"
               variant="outline"
+              onClick={() => setPaletteOpen(true)}
+              className="border-slate-700/80 bg-muted/40 hover:bg-accent text-xs font-semibold"
+              title="Hộp lệnh điều khiển nhanh (Ctrl+K)"
+            >
+              <Search className="h-3.5 w-3.5 text-cyan-400" />
+              <span className="hidden lg:inline">Tìm lệnh</span>
+              <kbd className="hidden xl:inline-block px-1.5 py-0.5 text-[10px] font-mono rounded bg-background border">
+                Ctrl+K
+              </kbd>
+            </Button>
+
+            <Button
+              size="sm"
+              variant={wallboardMode ? "default" : "outline"}
+              onClick={toggleWallboardMode}
+              title="Chế độ Trình chiếu Màn hình lớn (Wallboard)"
+              className="text-xs font-bold"
+            >
+              {wallboardMode ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5 text-cyan-400" />
+              )}
+              <span className="hidden xl:inline">
+                {wallboardMode ? "Thoát Wallboard" : "Wallboard (F11)"}
+              </span>
+            </Button>
+
+            <Button
+              size="sm"
+              variant="outline"
               onClick={() => setShiftOpen(true)}
-              className="border-cyan-500/40 bg-cyan-500/10 text-cyan-500 hover:bg-cyan-500/20 font-bold"
+              className="border-cyan-500/40 bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 font-bold"
             >
               <Clock className="h-4 w-4" />
               <span className="hidden md:inline">Bàn giao Ca trực</span>
@@ -406,7 +480,11 @@ export function ScadaShell({
         </header>
 
         {/* Generous top padding so h1 headings are never clipped by sticky Topbar */}
-        <main className="flex-1 pt-8 sm:pt-10 pb-10 px-4 sm:px-6 lg:px-8 max-w-[1520px] w-full mx-auto">
+        <main
+          className={`flex-1 pt-8 sm:pt-10 pb-10 px-4 sm:px-6 lg:px-8 w-full mx-auto ${
+            wallboardMode ? "max-w-[1920px]" : "max-w-[1520px]"
+          }`}
+        >
           {children}
         </main>
       </div>
@@ -421,6 +499,15 @@ export function ScadaShell({
         open={shiftOpen}
         onClose={() => setShiftOpen(false)}
         canOperate={canOperate}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        canOperate={canOperate}
+        onOpenShift={() => setShiftOpen(true)}
+        onOpenAdvisor={() => setAdvisorOpen(true)}
+        onToggleWallboard={toggleWallboardMode}
       />
 
       {/* Global 2-Step E-STOP Modal */}

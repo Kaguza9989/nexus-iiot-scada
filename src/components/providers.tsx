@@ -79,22 +79,22 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={{ toast }}>
       {children}
-      <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 max-w-md pointer-events-none no-print">
+      <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2.5 max-w-md pointer-events-none no-print">
         {items.map((item) => (
           <div
             key={item.id}
-            className={`pointer-events-auto flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-xl backdrop-blur-md ${
+            className={`pointer-events-auto flex items-center gap-3 rounded-xl border border-l-4 px-4 py-3 text-sm font-medium shadow-2xl backdrop-blur-xl ${
               item.type === "warning"
-                ? "border-rose-500/50 bg-rose-600 text-white"
+                ? "border-rose-500/40 border-l-rose-500 bg-slate-950/90 text-rose-100"
                 : item.type === "info"
-                ? "border-sky-500/40 bg-slate-900 text-white"
-                : "border-emerald-500/40 bg-slate-900 text-white"
+                ? "border-cyan-500/40 border-l-cyan-400 bg-slate-950/90 text-slate-100"
+                : "border-emerald-500/40 border-l-emerald-400 bg-slate-950/90 text-slate-100"
             }`}
           >
             {item.type === "warning" ? (
-              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
             ) : item.type === "info" ? (
-              <Info className="h-4 w-4 text-sky-400 shrink-0" />
+              <Info className="h-4 w-4 text-cyan-400 shrink-0" />
             ) : (
               <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
             )}
