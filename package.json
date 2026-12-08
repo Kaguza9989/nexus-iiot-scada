@@ -7,7 +7,8 @@
     "dev": "next dev",
     "build": "prisma generate && next build",
     "start": "next start",
-    "setup": "node -e \"const fs=require('fs');if(!fs.existsSync('.env')&&fs.existsSync('.env.example'))fs.copyFileSync('.env.example','.env');\" && npx prisma generate && npx prisma db push && npx tsx prisma/seed.ts",
+    "setup": "node -e \"const fs=require('fs');if(!fs.existsSync('.env')&&fs.existsSync('.env.example'))fs.copyFileSync('.env.example','.env');\" && npx prisma generate && npx prisma db push && npx tsx prisma/seed.ts && node -e \"const fs=require('fs');if(fs.existsSync('prisma/dev.db'))fs.copyFileSync('prisma/dev.db','prisma/seed-template.db');\"",
+    "verify": "tsx scripts/verify-system.ts",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts"
   },

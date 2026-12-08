@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { resolveRequestOrigin } from "@/lib/app-url";
 import { handleApiError } from "@/lib/rbac";
 import { getTracePassport } from "@/server/services/blockchain.service";
 
@@ -10,7 +11,7 @@ export async function GET(
 ) {
   try {
     const { batchId } = await context.params;
-    const origin = req.nextUrl.origin || "http://localhost:3000";
+    const origin = resolveRequestOrigin(req.headers, req.nextUrl.origin);
     const passport = await getTracePassport(batchId, origin);
 
     if (!passport) {

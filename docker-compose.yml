@@ -45,11 +45,16 @@ services:
       - "3000:3000"
     environment:
       NODE_ENV: production
-      DATABASE_URL: "postgresql://nexus:nexus_iiot_2026@nexus-timescaledb:5432/nexus_scada?schema=public"
+      # Mặc định schema.prisma sử dụng SQLite persistent volume (/app/data/nexus.db).
+      # Nếu chuyển sang PostgreSQL/TimescaleDB ở production, đổi provider trong prisma/schema.prisma và dùng URL của nexus-timescaledb.
+      DATABASE_URL: "file:/app/data/nexus.db"
       MQTT_BROKER_URL: "mqtt://nexus-mosquitto:1883"
       JWT_SECRET: "nexus-scada-production-secret-change-in-vault"
       NEXT_PUBLIC_APP_URL: "http://localhost:3000"
+    volumes:
+      - nexus_sqlite_data:/app/data
 
 volumes:
   nexus_tsdb_data:
   nexus_mqtt_data:
+  nexus_sqlite_data:

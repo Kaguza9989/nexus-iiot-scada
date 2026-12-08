@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import QRCode from "qrcode";
 import {
   ShieldCheck,
   ShieldAlert,
@@ -55,6 +56,35 @@ interface PassportData {
 export function TracePassportClient({ initial }: { initial: PassportData }) {
   const [data, setData] = React.useState(initial);
   const [busy, setBusy] = React.useState(false);
+  const [liveTraceUrl, setLiveTraceUrl] = React.useState(initial.traceUrl);
+  const [liveQrSvg, setLiveQrSvg] = React.useState(initial.qrSvg);
+
+  React.useEffect(() => {
+    const origin =
+      typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "";
+    if (!origin) return;
+    const nextUrl = `${origin}/trace/${data.batch.id}`;
+    setLiveTraceUrl(nextUrl);
+    let cancelled = false;
+    void QRCode.toString(nextUrl, {
+      type: "svg",
+      margin: 1,
+      width: 180,
+      color: {
+        dark: "#0f172a",
+        light: "#ffffff",
+      },
+    }).then((svg) => {
+      if (!cancelled) {
+        setLiveQrSvg(svg);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.batch.id]);
 
   async function runTamperDemo(action: "TAMPER" | "RESTORE") {
     if (!data.block) return;
@@ -74,7 +104,7 @@ export function TracePassportClient({ initial }: { initial: PassportData }) {
     }
   }
 
-  const { batch, block, verified, qrSvg, carbonKgPerBatch } = data;
+  const { batch, block, verified, carbonKgPerBatch } = data;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 py-8 px-4 sm:px-6">
@@ -201,7 +231,7 @@ export function TracePassportClient({ initial }: { initial: PassportData }) {
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 text-xs space-y-1">
                 <p className="font-bold text-slate-300">Thẩm định Chất lượng &amp; Thời gian:</p>
                 <p className="text-slate-400">{batch.haccpNote || "Đạt chuẩn CCP thanh trùng VSIP-02."}</p>
-                <p className="font-mono text-[11px] text-slate-500 pt-1">
+                <p suppressHydrationWarning className="font-mono text-[11px] text-slate-500 pt-1">
                   Sản xuất: {new Date(batch.startedAt).toLocaleString("vi-VN")} • Thể tích: {batch.volumeLiters} Lít
                 </p>
               </div>
@@ -211,11 +241,11 @@ export function TracePassportClient({ initial }: { initial: PassportData }) {
           <Card className="md:col-span-4 bg-slate-900/80 border-slate-800 flex flex-col items-center justify-center p-5 text-center space-y-3">
             <div
               className="rounded-xl bg-white p-2.5 shadow-lg"
-              dangerouslySetInnerHTML={{ __html: qrSvg }}
+              dangerouslySetInnerHTML={{ __html: liveQrSvg }}
             />
             <div className="space-y-1">
               <p className="text-xs font-extrabold text-white">Mã QR Truy xuất Bất biến</p>
-              <p className="text-[11px] font-mono text-slate-400 break-all">{data.traceUrl}</p>
+              <p className="text-[11px] font-mono text-slate-400 break-all">{liveTraceUrl}</p>
             </div>
           </Card>
         </div>

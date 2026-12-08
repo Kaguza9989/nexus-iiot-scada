@@ -376,7 +376,7 @@ export function ScadaShell({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-extrabold">NEXUS SCADA V6.0</span>
+                <span className="text-sm font-extrabold">NEXUS SCADA V7.0</span>
                 <Badge
                   variant={
                     session.role === "VIEWER"
@@ -389,7 +389,7 @@ export function ScadaShell({
                 >
                   {ROLE_LABELS[session.role] || session.role}
                 </Badge>
-                <Badge variant="outline" className="text-[10px] font-mono hidden sm:inline-flex">
+                <Badge suppressHydrationWarning variant="outline" className="text-[10px] font-mono hidden sm:inline-flex">
                   {shiftInfo.shiftName}
                 </Badge>
               </div>

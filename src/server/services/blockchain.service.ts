@@ -1,4 +1,5 @@
 import QRCode from "qrcode";
+import { resolveRequestOrigin } from "@/lib/app-url";
 import { prisma } from "@/lib/prisma";
 import {
   computeBlockHash,
@@ -208,7 +209,10 @@ export async function restoreTamperedBlock(blockId: string) {
   return verifyBlockchain();
 }
 
-export async function getTracePassport(batchIdOrCode: string, origin = "http://localhost:3000") {
+export async function getTracePassport(
+  batchIdOrCode: string,
+  origin = resolveRequestOrigin()
+) {
   const batch = await prisma.batchOrder.findFirst({
     where: {
       OR: [

@@ -1,11 +1,11 @@
-# ⚡ NEXUS AIoT & BLOCKCHAIN SCADA V6.0
+# ⚡ NEXUS AIoT & BLOCKCHAIN SCADA V7.0 (GOLDEN MASTER)
 
 > **Nền tảng Hợp nhất 3 Trụ cột Công nghệ Bảng D: Trí tuệ nhân tạo (AI LLM & Computer Vision) • Chuỗi khối (Blockchain & QR Traceability) • Internet vạn vật Công nghiệp (Industrial AIoT SCADA)**  
 > Triển khai cho bài toán sản xuất xanh & minh bạch nguồn gốc thực phẩm tại **Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương)**.
 
 ---
 
-## 1. Kiến trúc Hội tụ AI + Blockchain + AIoT (V6.0)
+## 1. Kiến trúc Hội tụ AI + Blockchain + AIoT (V7.0 Golden Master)
 
 ```mermaid
 flowchart LR
@@ -56,12 +56,20 @@ flowchart LR
 
 ---
 
-## 4. Cài đặt & Triển khai Nhanh
+## 4. Cài đặt, Kiểm thử Tự động & Triển khai Cloud/Docker
 
+### Chạy Local (Development / Demo Sân khấu)
 ```bash
 npm install
 npm run setup
+npm run verify
 npm run dev
 ```
+- `npm run setup`: Tự động sinh Prisma Client, khởi tạo CSDL mẫu, seed toàn bộ thiết bị/lô mẻ/Blockchain và đóng gói `prisma/seed-template.db`.
+- `npm run verify`: Chạy bộ kiểm thử tự động `scripts/verify-system.ts` xác minh **PID Closed-Loop + What-If**, **Auto-Interlock <500ms + 0-RPM Deadband + LOTO**, và **SHA-256 Ledger + Blockchain Tamper Detection**.
+- Mở trình duyệt tại **`http://localhost:3000`** (hoặc cổng công khai **`/trace/VSIP-2026-001`**).
 
-Mở trình duyệt tại **`http://localhost:3000`** (hoặc truy cập trực tiếp cổng công khai **`/trace/VSIP-2026-001`**).
+### Cloud Deployment (Vercel / Serverless & Docker)
+- **Vercel / Serverless:** `src/lib/prisma.ts` tự động phát hiện môi trường read-only và sao chép `prisma/seed-template.db` sang `/tmp/nexus.db` (hoặc dùng `DATABASE_URL` PostgreSQL/LibSQL nếu được cấu hình), không gặp lỗi `EROFS`. Mã QR tại `/trace/[batchId]` tự đồng bộ tên miền thực (`NEXT_PUBLIC_APP_URL` / `x-forwarded-host` / `window.location.origin`).
+- **Docker Compose:** Chạy `docker compose up --build -d` (CSDL SQLite lưu bền vững tại volume `/app/data/nexus.db`, kèm Mosquitto MQTT broker).
+- **Tài liệu trình diễn Bảng D:** Xem kịch bản demo 5 phút & 8 câu hỏi phản biện tại [PITCH_DECK_GUIDE.md](PITCH_DECK_GUIDE.md).
