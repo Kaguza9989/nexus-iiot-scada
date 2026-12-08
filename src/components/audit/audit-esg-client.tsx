@@ -48,7 +48,7 @@ export function AuditEsgClient({
             Nhật ký Vận hành OT &amp; Báo cáo Tuân thủ Môi trường ESG
           </h1>
           <p className="text-sm text-muted-foreground">
-            Truy vết mọi thao tác bật/tắt máy, E-STOP, Auto-Interlock và đối chiếu chỉ số xả thải chuẩn QCVN.
+            Nhà máy Thực phẩm &amp; Đồ uống VSIP-02 (KCN VSIP Bình Dương) — Truy vết thao tác OT, E-STOP, Auto-Interlock và đối chiếu xả thải chuẩn QCVN.
           </p>
         </div>
 

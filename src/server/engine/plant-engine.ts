@@ -282,7 +282,9 @@ class HybridPlantEngine {
       const freq = running ? (motor.controlState.frequencyHz ?? 42) : 0;
       const targetRpm = running ? freq * 30 : 0;
       const prevRpm = motor.metrics.rpm ?? 0;
-      const nextRpm = Math.max(0, prevRpm + (targetRpm - prevRpm) * 0.45 + (running ? this.noise(8) : 0));
+      const rawNextRpm = prevRpm + (targetRpm - prevRpm) * 0.45 + (running ? this.noise(8) : 0);
+      const nextRpm =
+        !running && rawNextRpm < 15 ? 0 : Math.max(0, Math.round(rawNextRpm));
 
       const prevTemp = motor.metrics.temperatureC ?? 62;
       const coolingEffect = (valvePct / 100) * 20;
@@ -303,7 +305,7 @@ class HybridPlantEngine {
       motor.metrics = {
         temperatureC: this.round(nextTemp, 1),
         vibrationMmS: this.round(nextVib, 2),
-        rpm: Math.round(nextRpm),
+        rpm: nextRpm,
         currentAmp: this.round(nextAmp, 1),
       };
 

@@ -143,7 +143,9 @@ export function ScadaShell({
               </span>
               <span className="font-mono text-muted-foreground tabular-nums">{clock}</span>
             </div>
-            <p className="text-xs font-bold truncate">Nhà máy Thông minh HUTECH-01</p>
+            <p className="text-xs font-bold leading-snug">
+              Nhà máy Thực phẩm &amp; Đồ uống VSIP-02 (KCN VSIP Bình Dương)
+            </p>
             <p className="text-[11px] text-muted-foreground">Phân khu A (OT) • Phân khu B (ESG)</p>
           </div>
         </div>

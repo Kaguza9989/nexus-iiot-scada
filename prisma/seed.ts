@@ -22,7 +22,7 @@ async function main() {
       passwordHash,
       fullName: "TS. Trần Quốc Việt",
       role: "PLANT_DIRECTOR",
-      department: "Ban Giám đốc Nhà máy",
+      department: "Ban Giám đốc — VSIP-02",
       badgeCode: "DIR-001",
     },
   });
@@ -33,7 +33,7 @@ async function main() {
       passwordHash,
       fullName: "KS. Lê Minh Đức",
       role: "CONTROL_ENGINEER",
-      department: "Phòng Tự động hóa & SCADA",
+      department: "Phòng SCADA & Tự động hóa — VSIP-02",
       badgeCode: "ENG-104",
     },
   });
@@ -44,7 +44,7 @@ async function main() {
       passwordHash,
       fullName: "Nguyễn Thị Lan Anh",
       role: "VIEWER",
-      department: "Phòng An toàn Môi trường (HSE)",
+      department: "Phòng HSE Môi trường — VSIP-02",
       badgeCode: "HSE-209",
     },
   });
@@ -64,7 +64,7 @@ async function main() {
     },
     {
       deviceCode: "PMP-01",
-      name: "Hệ thống Bơm Cao áp & Bồn Áp suất",
+      name: "Hệ thống Bơm Cao áp & Bồn Áp suất Thanh trùng",
       zone: "ZONE_A",
       deviceType: "PUMP_TANK",
       protocol: "MODBUS_TCP",

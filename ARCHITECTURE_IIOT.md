@@ -1,6 +1,6 @@
 # Kiến trúc Hệ thống NEXUS SCADA — Nền tảng IIoT & Giám sát Môi trường (Bảng D)
 
-**NEXUS SCADA** là nền tảng Full-Stack IIoT hai chiều (Bi-directional Real-time IIoT) phục vụ giám sát môi trường nhà xưởng, điều khiển dây chuyền sản xuất thông minh, bảo trì dự đoán vòng bi và sẵn sàng tích hợp phần cứng ESP32/PLC thực tế.
+**NEXUS SCADA** là nền tảng Full-Stack IIoT hai chiều (Bi-directional Real-time IIoT) triển khai cho **Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương)**, phục vụ giám sát môi trường nhà xưởng (bụi mịn, khí CO/NH3, kho lạnh -18.6°C, nước thải QCVN), điều khiển dây chuyền Bồn áp suất thanh trùng & động cơ biến tần, bảo trì dự đoán vòng bi và sẵn sàng mở rộng phần cứng ESP32/PLC thực tế.
 
 ---
 

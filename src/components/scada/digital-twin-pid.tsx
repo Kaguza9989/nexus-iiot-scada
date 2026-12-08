@@ -33,6 +33,12 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
 
   const gasDanger = (gas?.metrics.coPpm ?? 0) > 30 || (gas?.metrics.nh3Ppm ?? 0) > 25;
   const motorHot = motorTemp >= 85;
+  const isLatchedSafe =
+    motor?.status === "INTERLOCK_TRIPPED" &&
+    !motorRunning &&
+    !motorHot &&
+    !gasDanger &&
+    !snapshot.eStopActive;
 
   return (
     <div className="rounded-2xl border bg-slate-950 text-slate-100 p-4 shadow-xl overflow-hidden relative">
@@ -49,7 +55,12 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
               E-STOP KÍCH HOẠT
             </span>
           )}
-          {hasCritical && !snapshot.eStopActive && (
+          {isLatchedSafe && (
+            <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400 text-amber-300 font-bold">
+              INTERLOCK LATCHED • AN TOÀN
+            </span>
+          )}
+          {hasCritical && !snapshot.eStopActive && !isLatchedSafe && (
             <span className="px-2.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-500 text-rose-400 font-bold animate-pulse">
               BÁO ĐỘNG KHẨN CẤP
             </span>
@@ -134,7 +145,7 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
             style={{ transition: "all 0.6s ease" }}
           />
           <text x="52" y="24" textAnchor="middle" fill="#e2e8f0" fontSize="11" fontWeight="700">
-            BỒN ÁP SUẤT
+            BỒN THANH TRÙNG
           </text>
           <text x="52" y="105" textAnchor="middle" fill="#ffffff" fontSize="18" fontWeight="800">
             {tankLevel.toFixed(0)}%
@@ -241,21 +252,21 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
           </text>
         </g>
 
-        {/* 6. RED WARNING BEACON */}
+        {/* 6. RED WARNING BEACON / LATCHED INDICATOR */}
         <g transform="translate(540, 62)">
           <circle
             cx="18"
             cy="18"
             r="16"
-            fill={hasCritical ? "#ef4444" : "#1e293b"}
-            opacity={hasCritical ? "0.95" : "0.6"}
-            stroke={hasCritical ? "#fca5a5" : "#475569"}
+            fill={isLatchedSafe ? "#f59e0b" : hasCritical ? "#ef4444" : "#1e293b"}
+            opacity={isLatchedSafe ? "0.35" : hasCritical ? "0.95" : "0.6"}
+            stroke={isLatchedSafe ? "#fcd34d" : hasCritical ? "#fca5a5" : "#475569"}
             strokeWidth="2"
-            className={hasCritical ? "animate-ping" : ""}
+            className={hasCritical && !isLatchedSafe ? "animate-ping" : ""}
           />
-          <circle cx="18" cy="18" r="10" fill={hasCritical ? "#dc2626" : "#10b981"} />
-          <text x="18" y="48" textAnchor="middle" fill={hasCritical ? "#fca5a5" : "#94a3b8"} fontSize="10" fontWeight="700">
-            {hasCritical ? "ALARM!" : "SAFE"}
+          <circle cx="18" cy="18" r="10" fill={isLatchedSafe ? "#f59e0b" : hasCritical ? "#dc2626" : "#10b981"} />
+          <text x="18" y="48" textAnchor="middle" fill={isLatchedSafe ? "#fcd34d" : hasCritical ? "#fca5a5" : "#94a3b8"} fontSize="10" fontWeight="700">
+            {isLatchedSafe ? "LATCHED" : hasCritical ? "ALARM!" : "SAFE"}
           </text>
         </g>
 

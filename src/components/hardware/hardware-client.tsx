@@ -24,7 +24,7 @@ const ESP32_CPP_CODE = `#include <WiFi.h>
 #include <ArduinoJson.h>
 
 // 1. Cấu hình WiFi & Server NEXUS SCADA
-const char* WIFI_SSID     = "HUTECH_IIoT_LAB";
+const char* WIFI_SSID     = "VSIP02_IIOT_VLAN";
 const char* WIFI_PASS     = "********";
 const char* SERVER_URL    = "http://192.168.1.100:3000";
 const char* DEVICE_TOKEN  = "nxs_esp32_env_gas_2026"; // Thay theo Device Token của bạn
@@ -134,13 +134,13 @@ export function HardwareIntegrationClient({
     <div className="space-y-6">
       <div>
         <Badge variant="default" className="mb-1">
-          Edge Gateway SDK • Sẵn sàng mở rộng PLC / ESP32
+          Edge Gateway SDK • Virtual PLC Engine 100%
         </Badge>
         <h1 className="text-2xl font-extrabold">
-          Cổng Mở Rộng Phần Cứng (Edge Gateway SDK — Sẵn sàng đấu nối PLC/ESP32 thực tế)
+          Cổng Mở Rộng Edge Gateway (Sẵn sàng đấu nối PLC/ESP32 thực tế - Hệ thống hiện chạy độc lập 100% trên Virtual PLC Engine)
         </h1>
         <p className="text-sm text-muted-foreground">
-          Hệ thống vận hành độc lập 100% bằng Virtual PLC Digital Twin mà không cần cắm mạch vật lý. Khi triển khai thực tế tại nhà xưởng, mạch ESP32 hoặc PLC chỉ cần gửi JSON kèm <code className="font-mono text-primary">x-device-token</code> tới <code className="font-mono">/api/edge/ingest</code> để đồng bộ cảm biến thật ngay lập tức.
+          Hệ thống vận hành độc lập hoàn toàn trên Virtual PLC Engine không cần cắm mạch vật lý. Khi triển khai tại Nhà máy Thực phẩm &amp; Đồ uống VSIP-02, mạch ESP32 hoặc PLC chỉ cần gửi JSON kèm <code className="font-mono text-primary">x-device-token</code> tới <code className="font-mono">/api/edge/ingest</code> để đồng bộ cảm biến thật.
         </p>
       </div>
 

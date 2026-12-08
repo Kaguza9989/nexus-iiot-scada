@@ -45,6 +45,16 @@ export function ScadaWorkspaceClient({
   const pump = snapshot.devices.find((d) => d.deviceCode === "PMP-01");
   const valve = snapshot.devices.find((d) => d.deviceCode === "VLV-01");
   const fan = snapshot.devices.find((d) => d.deviceCode === "FAN-01");
+  const gas = snapshot.devices.find((d) => d.deviceCode === "ENV-GAS");
+
+  const motorTemp = motor?.metrics.temperatureC ?? 0;
+  const motorStopped = !motor?.controlState.powerOn;
+  const gasSafe = (gas?.metrics.coPpm ?? 0) <= 30 && (gas?.metrics.nh3Ppm ?? 0) <= 25;
+  const isInterlockLatchedSafe =
+    Boolean(snapshot.lastInterlockMessage) &&
+    motorStopped &&
+    motorTemp < 75 &&
+    gasSafe;
 
   const [freqSlider, setFreqSlider] = React.useState(motor?.controlState.frequencyHz ?? 42);
   const [valveSlider, setValveSlider] = React.useState(valve?.controlState.valvePercent ?? 35);
@@ -271,16 +281,40 @@ export function ScadaWorkspaceClient({
         </div>
       </div>
 
-      {/* Auto-Interlock Banner */}
+      {/* Auto-Interlock Banner (Distinguishes Active Fault vs PLC Latched Safe State) */}
       {snapshot.lastInterlockMessage && (
-        <div className="rounded-2xl border-2 border-rose-500/60 bg-rose-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div
+          className={`rounded-2xl border-2 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            isInterlockLatchedSafe
+              ? "border-amber-500/60 bg-amber-500/10"
+              : "border-rose-500/60 bg-rose-500/10"
+          }`}
+        >
           <div className="flex items-start gap-3">
-            <AlertTriangle className="h-5 w-5 text-rose-500 shrink-0 mt-0.5 animate-bounce" />
+            {isInterlockLatchedSafe ? (
+              <CheckCircle2 className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="h-5 w-5 text-rose-500 shrink-0 mt-0.5 animate-bounce" />
+            )}
             <div className="text-xs sm:text-sm">
-              <p className="font-extrabold text-rose-500">
-                AUTO-INTERLOCK ĐÃ CAN THIỆP ({snapshot.lastInterlockLatencyMs}ms &lt; 500ms)
-              </p>
-              <p className="text-muted-foreground mt-0.5">{snapshot.lastInterlockMessage}</p>
+              {isInterlockLatchedSafe ? (
+                <>
+                  <p className="font-extrabold text-amber-500">
+                    AUTO-INTERLOCK LATCHED (ĐÃ CẮT TẢI AN TOÀN) — Phản hồi {snapshot.lastInterlockLatencyMs}ms
+                  </p>
+                  <p className="text-muted-foreground mt-0.5">
+                    Nhiệt độ đã hạ về ngưỡng an toàn ({motorTemp.toFixed(1)}°C, {motor?.metrics.rpm ?? 0} RPM,{" "}
+                    {motor?.metrics.currentAmp ?? 0}A), chờ Kỹ sư xác nhận Khôi phục hệ thống.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="font-extrabold text-rose-500">
+                    AUTO-INTERLOCK ĐANG CAN THIỆP ({snapshot.lastInterlockLatencyMs}ms &lt; 500ms)
+                  </p>
+                  <p className="text-muted-foreground mt-0.5">{snapshot.lastInterlockMessage}</p>
+                </>
+              )}
             </div>
           </div>
           <Button
