@@ -66,6 +66,10 @@ function FormattedMessage({ content }: { content: string }) {
           return <div key={idx} className="h-1" />;
         }
 
+        if (/^(?:---|\*\*\*|___)$/.test(line)) {
+          return <hr key={idx} className="border-slate-800 my-1.5" />;
+        }
+
         const headingMatch = line.match(/^#{1,3}\s+(.+)$/);
         if (headingMatch) {
           return (
