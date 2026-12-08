@@ -116,7 +116,7 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
               BÁO ĐỘNG KHẨN CẤP
             </span>
           )}
-          <span className="text-slate-400">
+          <span suppressHydrationWarning className="text-slate-400">
             {new Date(snapshot.timestamp).toLocaleTimeString("vi-VN")}
           </span>
         </div>

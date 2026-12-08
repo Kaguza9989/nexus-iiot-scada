@@ -486,7 +486,7 @@ export function VisionWorkspaceClient({
                 <tbody className="divide-y">
                   {events.map((ev) => (
                     <tr key={ev.id} className="hover:bg-muted/40">
-                      <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                      <td suppressHydrationWarning className="py-2.5 px-3 font-mono whitespace-nowrap">
                         {new Date(ev.createdAt).toLocaleString("vi-VN")}
                       </td>
                       <td className="py-2.5 px-3 font-mono font-bold text-primary">

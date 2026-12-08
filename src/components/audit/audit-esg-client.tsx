@@ -225,7 +225,7 @@ export function AuditEsgClient({
               <tbody className="divide-y">
                 {envLedger.map((row) => (
                   <tr key={row.id} className="hover:bg-muted/40">
-                    <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                    <td suppressHydrationWarning className="py-2.5 px-3 font-mono whitespace-nowrap">
                       {new Date(row.sealedAtIso).toLocaleString("vi-VN")}
                     </td>
                     <td className="py-2.5 px-3 font-mono font-bold text-cyan-400">
@@ -330,7 +330,7 @@ export function AuditEsgClient({
               <tbody className="divide-y">
                 {logs.map((l) => (
                   <tr key={l.id} className="hover:bg-muted/40">
-                    <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                    <td suppressHydrationWarning className="py-2.5 px-3 font-mono whitespace-nowrap">
                       {new Date(l.createdAt).toLocaleString("vi-VN")}
                     </td>
                     <td className="py-2.5 px-3">

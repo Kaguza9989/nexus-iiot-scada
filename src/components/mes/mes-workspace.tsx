@@ -319,7 +319,7 @@ export function MesWorkspaceClient({
                       </td>
                       <td className="py-3 px-3 text-muted-foreground">
                         <p>{b.startedByEmail}</p>
-                        <p className="text-[11px] font-mono">
+                        <p suppressHydrationWarning className="text-[11px] font-mono">
                           {new Date(b.startedAt).toLocaleString("vi-VN")}
                         </p>
                       </td>

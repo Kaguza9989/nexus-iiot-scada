@@ -269,7 +269,7 @@ export function CmmsWorkspaceClient({
                       </div>
 
                       <div className="pt-2 border-t flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-mono text-muted-foreground">
+                        <span suppressHydrationWarning className="text-[10px] font-mono text-muted-foreground">
                           {new Date(wo.createdAt).toLocaleString("vi-VN")}
                         </span>
                         {col.key === "PENDING" && (

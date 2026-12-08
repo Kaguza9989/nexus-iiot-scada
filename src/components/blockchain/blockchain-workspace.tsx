@@ -247,7 +247,7 @@ export function BlockchainWorkspaceClient({
               </div>
               <div className="rounded-xl border bg-slate-950/80 p-3 space-y-1">
                 <div className="flex justify-between text-[11px] text-slate-400">
-                  <span>Mined: {new Date(b.minedAtIso).toLocaleString("vi-VN")}</span>
+                  <span suppressHydrationWarning>Mined: {new Date(b.minedAtIso).toLocaleString("vi-VN")}</span>
                   {b.carbonKgPerBatch > 0 && (
                     <span className="text-emerald-400 font-bold">Carbon: {b.carbonKgPerBatch} kg CO₂</span>
                   )}

@@ -422,7 +422,7 @@ export function RulesAlarmsClient({
                           {isUnack && (
                             <span className="h-2.5 w-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
                           )}
-                          <span>{new Date(a.createdAt).toLocaleString("vi-VN")}</span>
+                          <span suppressHydrationWarning>{new Date(a.createdAt).toLocaleString("vi-VN")}</span>
                         </div>
                       </td>
                       <td className="py-3 px-3 space-y-1">
