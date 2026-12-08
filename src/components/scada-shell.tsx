@@ -27,6 +27,8 @@ import {
   Search,
   Maximize2,
   Minimize2,
+  ScanEye,
+  Blocks,
 } from "lucide-react";
 import type { SessionPayload } from "@/lib/auth";
 import { getCurrentShiftInfo, ROLE_LABELS } from "@/lib/utils";
@@ -38,6 +40,7 @@ import { Input } from "@/components/ui/input";
 import { AiAdvisorDrawer } from "@/components/scada/ai-advisor-drawer";
 import { ShiftHandoverDrawer } from "@/components/scada/shift-handover-drawer";
 import { CommandPalette } from "@/components/scada/command-palette";
+import { CopilotWidget } from "@/components/scada/copilot-widget";
 
 const NAV_ITEMS = [
   {
@@ -69,6 +72,16 @@ const NAV_ITEMS = [
     href: "/rules",
     label: "Cảnh báo ISA-18.2 & Luật",
     icon: BellRing,
+  },
+  {
+    href: "/vision",
+    label: "Thị giác Máy tính (AI Vision)",
+    icon: ScanEye,
+  },
+  {
+    href: "/blockchain",
+    label: "Chuỗi khối & QR Traceability",
+    icon: Blocks,
   },
   {
     href: "/audit",
@@ -256,7 +269,7 @@ export function ScadaShell({
               <div className="flex items-center gap-1.5">
                 <span className="font-extrabold text-lg tracking-tight">NEXUS</span>
                 <Badge variant="default" className="text-[10px] px-1.5 py-0">
-                  V5.0
+                  V6.0
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">IIoT • MES • EMS • CMMS</p>
@@ -363,7 +376,7 @@ export function ScadaShell({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-extrabold">NEXUS SCADA V5.0</span>
+                <span className="text-sm font-extrabold">NEXUS SCADA V6.0</span>
                 <Badge
                   variant={
                     session.role === "VIEWER"
@@ -509,6 +522,8 @@ export function ScadaShell({
         onOpenAdvisor={() => setAdvisorOpen(true)}
         onToggleWallboard={toggleWallboardMode}
       />
+
+      <CopilotWidget />
 
       {/* Global 2-Step E-STOP Modal */}
       {eStopModalOpen && (

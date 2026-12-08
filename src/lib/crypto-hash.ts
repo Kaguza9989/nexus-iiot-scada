@@ -59,3 +59,45 @@ export function computeEnvLedgerHash(
   ].join("|");
   return sha256Hex(canonical);
 }
+
+export function computeMerkleRoot(leaves: string[]): string {
+  if (leaves.length === 0) return sha256Hex("EMPTY_MERKLE");
+  let level = leaves.map((l) => sha256Hex(l));
+  while (level.length > 1) {
+    const next: string[] = [];
+    for (let i = 0; i < level.length; i += 2) {
+      const left = level[i];
+      const right = level[i + 1] ?? left;
+      next.push(sha256Hex(left + right));
+    }
+    level = next;
+  }
+  return level[0];
+}
+
+export function computeBlockHash(fields: {
+  blockNumber: number;
+  blockType: string;
+  refCode: string;
+  prevHash: string;
+  merkleRoot: string;
+  txHash: string;
+  payloadJson: string;
+  minedAtIso: string;
+}): string {
+  const canonical = [
+    String(fields.blockNumber),
+    fields.blockType,
+    fields.refCode,
+    fields.prevHash,
+    fields.merkleRoot,
+    fields.txHash,
+    fields.payloadJson,
+    fields.minedAtIso,
+  ].join("|");
+  return sha256Hex(canonical);
+}
+
+export function computeValidatorSignature(blockHash: string): string {
+  return `NXS-VAL-VSIP02:${sha256Hex(`VSIP02_SMART_CONTRACT:${blockHash}`).slice(0, 32)}`;
+}

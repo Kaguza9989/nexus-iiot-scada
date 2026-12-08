@@ -1,41 +1,62 @@
-# ⚡ NEXUS SCADA V5.0 — Flagship Industrial Command Center Edition
+# ⚡ NEXUS AIoT & BLOCKCHAIN SCADA V6.0
 
-> **Nền tảng Điều hành Nhà máy Thông minh Toàn diện (ISA-101 Aerospace Dark HMI + Interactive P&ID + 2.5D Floor Heatmap + `Ctrl+K` Command Palette + Wallboard Mode + PID Auto + What-If + DVR Historian + SHA-256 Ledger + ISA-95 UNS + MES/EMS/CMMS)**  
-> Triển khai cho **Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương)**.
-
----
-
-## 1. Điểm nhấn Giao diện & Trải nghiệm Phòng Điều khiển V5.0
-
-1. **Hệ màu ISA-101 Dark Glassmorphism & Zero Layout Shift:**
-   - Nền tối đa lớp (`bg-slate-950` / `backdrop-blur-md`), viền mảnh và đổ bóng ánh sáng theo trạng thái (`emerald`, `cyan`, `amber`, `rose`).
-   - Toàn bộ đồng hồ đo, RPM, nhiệt độ, điện năng áp dụng `tabular-nums` chống rung giật chữ khi stream `1s`.
-2. **Sơ đồ P&ID Kỹ thuật Tương tác & Drawer Điều khiển Nhanh:**
-   - Bồn thanh trùng Inox cắt lớp thấy chất lỏng sóng sánh, động cơ VFD có cánh tản nhiệt & hào quang trạng thái, van tuyến tính có thanh độ mở, ống dẫn thay đổi tốc độ hạt dòng chảy theo lưu lượng thực (`L/phút`).
-   - Rê chuột xem Tooltip kính mờ tức thì; bấm trực tiếp vào bất kỳ thiết bị nào để mở **Device Quick-Control Drawer** ngay bên phải.
-3. **Bản đồ Không gian Phân xưởng 2.5D (Floor Plan Heatmap):**
-   - Chuyển đổi trực tiếp giữa **Sơ đồ P&ID** và **Mặt bằng 4 Phân khu VSIP-02** (Khu Nguyên liệu, Khu Chế biến & Động lực, Kho lạnh `-18°C`, Trạm Nước thải & HSE) kèm vùng tỏa nhiệt / tán khí trực quan.
-4. **Command Palette (`Ctrl+K`) & Chế độ Wallboard (`F11`):**
-   - Nhấn `Ctrl+K` mở hộp lệnh tức thì tìm kiếm thiết bị (`MTR-01`, `PMP-01`, `LOTO`, `PID`), nhảy phân hệ hoặc kích hoạt thao tác nhanh.
-   - Nhấn **Wallboard (F11)** thu gọn Sidebar, bung toàn màn hình trình chiếu Sơ đồ P&ID cùng dải KPI OEE/kW/Kho lạnh/Cảnh báo.
-5. **Mẫu Báo cáo In Ấn Doanh nghiệp A4 (`ExecutiveReportModal`):**
-   - Tại `/audit`, xem trước và In/Lưu PDF chuẩn A4 có Quốc hiệu, bảng QCVN 40:2011/BTNMT, mã QR/Root Hash SHA-256, biên bản giao ca và khung chữ ký 3 cấp.
-6. **Tối ưu 60FPS:** Tách biểu đồ Recharts bằng `React.memo` và tắt hiệu ứng tái vẽ trên các chuỗi polling thời gian thực.
+> **Nền tảng Hợp nhất 3 Trụ cột Công nghệ Bảng D: Trí tuệ nhân tạo (AI LLM & Computer Vision) • Chuỗi khối (Blockchain & QR Traceability) • Internet vạn vật Công nghiệp (Industrial AIoT SCADA)**  
+> Triển khai cho bài toán sản xuất xanh & minh bạch nguồn gốc thực phẩm tại **Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương)**.
 
 ---
 
-## 2. Tài khoản Trực ca & Phân quyền RBAC
+## 1. Kiến trúc Hội tụ AI + Blockchain + AIoT (V6.0)
+
+```mermaid
+flowchart LR
+    subgraph AIOT["1. Trụ cột Industrial AIoT & Digital Twin"]
+        SCADA["P&ID SVG 60FPS + Floor Heatmap\nPID Closed-Loop • LOTO • What-If Sandbox"]
+        DVR["Hộp đen DVR 120s\nISA-18.2 Alarms • ISA-95 UNS (OPC-UA / Sparkplug B)"]
+    end
+
+    subgraph AI["2. Trụ cột AI Tạo sinh & Thị giác Máy tính"]
+        LLM["NEXUS AI Copilot\n(Gemini 4 Hydrogen + Local Telemetry AI)"]
+        VISION["Edge Computer Vision\nCAM-01 PPE Safety & CAM-02 Packaging QC"]
+    end
+
+    subgraph CHAIN["3. Trụ cột Chuỗi khối & Hộ chiếu Số QR"]
+        BC["Nexus Consortium Blockchain\n(Block # • Merkle Root • TxHash • Validator PoA)"]
+        QR["Public QR Product Passport (/trace/[batchId])\nHACCP + Carbon Footprint + Tamper Detection"]
+    end
+
+    SCADA --> LLM
+    VISION --> SCADA
+    SCADA --> BC --> QR
+    DVR --> SCADA
+```
+
+---
+
+## 2. Chi tiết 3 Trụ cột V6.0
+
+1. **AI Tạo sinh & Thị giác Máy tính (`/vision`, Corner Copilot):**
+   - **NEXUS AI Copilot:** Nút nổi góc màn hình hỗ trợ **Google Gemini 4 Hydrogen (`@google/genai`)** và **Local Context-Aware AI Engine** tự đọc thông số Telemetry 1s để chẩn đoán sự cố, tối ưu điện EVN và soạn biên bản kỹ thuật ngay cả khi offline.
+   - **AI Vision Edge Camera (`/vision`):** `CAM-01` phát hiện thiếu mũ bảo hộ/áo phản quang vùng LOTO; `CAM-02` đếm chai & phát hiện lỗi nắp kích hoạt tay gạt khí nén; hỗ trợ tải ảnh thật từ máy tính để nhận diện đa phương thức.
+2. **Chuỗi khối Xác thực Nguồn gốc & Môi trường (`/blockchain`, `/trace/[batchId]`):**
+   - Đúc Block (`GENESIS`, `HACCP_BATCH`, `QCVN_ENV`) tự động khi hoàn tất mẻ MES hoặc định kỳ quan trắc QCVN 40:2011/BTNMT với đầy đủ `Prev Hash`, `Merkle Root`, `TxHash`, `Validator Signature`.
+   - Mỗi lô sản xuất sinh **Mã QR thật** dẫn tới cổng công khai `/trace/[batchId]` (Digital Product Passport) hiển thị hành trình thanh trùng, phát thải Carbon xanh (`kg CO₂`) và tính năng **"Giả lập sửa trộm DB"** để kiểm chứng khả năng phát hiện sai lệch Hash tức thì.
+3. **Industrial AIoT SCADA & Command Center V5.0:**
+   - Hệ màu ISA-101 Dark Glassmorphism, `Ctrl+K` Command Palette, chế độ trình chiếu **Wallboard (F11)**, Vòng kín **PID Auto**, Mô phỏng **What-If**, Hộp đen **DVR 120s**, **ISA-95 UNS Tag Browser**, **CMMS Spare Parts** và mẫu báo cáo **A4 Executive Report**.
+
+---
+
+## 3. Tài khoản Trực ca & Phân quyền RBAC
 
 | Vai trò (`role`) | Email đăng nhập | Mật khẩu | Quyền hạn OT/IT |
 | :--- | :--- | :--- | :--- |
-| **Giám đốc Nhà máy (`PLANT_DIRECTOR`)** | `director@nexus-iiot.vn` | `Nexus@2026!` | Toàn quyền OT, PID, LOTO, E-STOP, MES/HACCP, CMMS, Giao ca & Verify SHA-256 |
-| **Kỹ sư SCADA (`CONTROL_ENGINEER`)** | `engineer@nexus-iiot.vn` | `Nexus@2026!` | Điều khiển Thiết bị, PID Auto, LOTO, ISA-18.2 ACK, MES, CMMS & Nhập kho |
-| **Thanh tra An toàn (`SAFETY_AUDITOR`)** | `auditor@nexus-iiot.vn` | `Nexus@2026!` | Kiểm định chuỗi băm SHA-256 (`POST /api/audit/verify`) & In Báo cáo A4 (chặn `403` lệnh OT) |
-| **Nhân viên HSE (`VIEWER`)** | `viewer@nexus-iiot.vn` | `Nexus@2026!` | Giám sát Digital Twin, What-If, UNS & xuất báo cáo (chặn `403` mọi lệnh OT) |
+| **Giám đốc Nhà máy (`PLANT_DIRECTOR`)** | `director@nexus-iiot.vn` | `Nexus@2026!` | Toàn quyền OT, PID, LOTO, E-STOP, MES, CMMS, Blockchain Mint & Verify |
+| **Kỹ sư SCADA (`CONTROL_ENGINEER`)** | `engineer@nexus-iiot.vn` | `Nexus@2026!` | Điều khiển Thiết bị, PID, LOTO, AI Vision, MES, CMMS & Đúc Block |
+| **Thanh tra An toàn (`SAFETY_AUDITOR`)** | `auditor@nexus-iiot.vn` | `Nexus@2026!` | Kiểm định chuỗi băm SHA-256 / Blockchain & In Báo cáo A4 (chặn `403` lệnh OT) |
+| **Nhân viên HSE (`VIEWER`)** | `viewer@nexus-iiot.vn` | `Nexus@2026!` | Giám sát Digital Twin, AI Copilot, Vision & Blockchain (chặn `403` lệnh OT) |
 
 ---
 
-## 3. Cài đặt & Triển khai Nhanh
+## 4. Cài đặt & Triển khai Nhanh
 
 ```bash
 npm install
@@ -43,4 +64,4 @@ npm run setup
 npm run dev
 ```
 
-Mở trình duyệt tại **`http://localhost:3000`**.
+Mở trình duyệt tại **`http://localhost:3000`** (hoặc truy cập trực tiếp cổng công khai **`/trace/VSIP-2026-001`**).

@@ -1,12 +1,21 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { computeAuditHash, computeEnvLedgerHash } from "../src/lib/crypto-hash";
+import {
+  computeAuditHash,
+  computeBlockHash,
+  computeEnvLedgerHash,
+  computeMerkleRoot,
+  computeValidatorSignature,
+  sha256Hex,
+} from "../src/lib/crypto-hash";
 
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log("⚙️ Đang khởi tạo dữ liệu vận hành NEXUS SCADA V4.0 (VSIP-02)...");
+  console.log("⚙️ Đang khởi tạo dữ liệu vận hành NEXUS AIoT & BLOCKCHAIN SCADA V6.0 (VSIP-02)...");
 
+  await prisma.visionEvent.deleteMany();
+  await prisma.blockchainBlock.deleteMany();
   await prisma.environmentalLedger.deleteMany();
   await prisma.sparePart.deleteMany();
   await prisma.shiftHandover.deleteMany();
@@ -758,7 +767,151 @@ async function main() {
     ],
   });
 
-  console.log("✅ Seed V4.0 hoàn tất: 4 Tài khoản (kèm SAFETY_AUDITOR), 8 Thiết bị VSIP-02, 6 Phụ tùng CMMS, Sổ cái SHA-256 (Audit & QCVN), 4 Luật, 3 Lô HACCP, 4 Phiếu CMMS & 2 Biên bản Ca trực!");
+  // 10. V6.0 Nexus Industrial Blockchain (Genesis + 3 HACCP Batch Blocks + 1 QCVN Env Block)
+  const seededBatches = await prisma.batchOrder.findMany({ orderBy: { startedAt: "asc" } });
+  const blockDefs: Array<{
+    blockType: "GENESIS" | "HACCP_BATCH" | "QCVN_ENV";
+    refId: string;
+    refCode: string;
+    payload: Record<string, unknown>;
+    carbonKgPerBatch: number;
+    offsetMs: number;
+  }> = [
+    {
+      blockType: "GENESIS",
+      refId: "GENESIS-VSIP02",
+      refCode: "VSIP02-GENESIS",
+      payload: {
+        network: "NEXUS Industrial Consortium Chain (VSIP-02)",
+        consensus: "PoA Validator Smart Contract",
+        site: "Nhà máy Thực phẩm & Đồ uống VSIP-02",
+      },
+      carbonKgPerBatch: 0,
+      offsetMs: 6 * 3600_000,
+    },
+    ...seededBatches.map((b, idx) => ({
+      blockType: "HACCP_BATCH" as const,
+      refId: b.id,
+      refCode: b.lotNumber || b.batchCode,
+      payload: {
+        batchCode: b.batchCode,
+        lotNumber: b.lotNumber,
+        recipeName: b.recipeName,
+        volumeLiters: b.volumeLiters,
+        peakTempC: b.peakTempC,
+        holdDurationSec: b.holdDurationSec,
+        haccpStatus: b.haccpStatus,
+      },
+      carbonKgPerBatch: Number((b.volumeLiters * 0.0178).toFixed(2)),
+      offsetMs: (4 - idx) * 3600_000,
+    })),
+    {
+      blockType: "QCVN_ENV",
+      refId: "ENV-VSIP02-ANCHOR",
+      refCode: "QCVN40-VSIP02",
+      payload: {
+        station: "Trạm Quan trắc Nước thải & HSE VSIP-02",
+        standard: "QCVN 40:2011/BTNMT (Cột A)",
+        phLevel: 7.12,
+        wastewaterFlowLpm: 54.0,
+        pm25UgM3: 24.8,
+        coPpm: 8.2,
+        nh3Ppm: 4.1,
+        qcvnCompliant: true,
+      },
+      carbonKgPerBatch: 283.09,
+      offsetMs: 30 * 60_000,
+    },
+  ];
+
+  let bPrevHash = "0".repeat(64);
+  for (let i = 0; i < blockDefs.length; i++) {
+    const def = blockDefs[i];
+    const tsDate = new Date(now - def.offsetMs);
+    const minedAtIso = tsDate.toISOString();
+    const payloadJson = JSON.stringify(def.payload);
+    const txHash = sha256Hex(`${i}|${def.blockType}|${def.refCode}|${payloadJson}|${minedAtIso}`);
+    const merkleRoot = computeMerkleRoot([txHash, payloadJson, def.refCode]);
+    const blockHash = computeBlockHash({
+      blockNumber: i,
+      blockType: def.blockType,
+      refCode: def.refCode,
+      prevHash: bPrevHash,
+      merkleRoot,
+      txHash,
+      payloadJson,
+      minedAtIso,
+    });
+    const validatorSignature = computeValidatorSignature(blockHash);
+
+    await prisma.blockchainBlock.create({
+      data: {
+        blockNumber: i,
+        blockType: def.blockType,
+        refId: def.refId,
+        refCode: def.refCode,
+        prevHash: bPrevHash,
+        merkleRoot,
+        txHash,
+        blockHash,
+        validatorSignature,
+        smartContractStatus: "VERIFIED",
+        payloadJson,
+        carbonKgPerBatch: def.carbonKgPerBatch,
+        minedAtIso,
+        createdAt: tsDate,
+      },
+    });
+    bPrevHash = blockHash;
+  }
+
+  // 11. V6.0 AI Computer Vision Events (CAM-01 PPE & CAM-02 Packaging QC)
+  await prisma.visionEvent.createMany({
+    data: [
+      {
+        cameraCode: "CAM-01",
+        cameraName: "CAM-01 (An toàn Lao động PPE & LOTO)",
+        eventType: "PPE_COMPLIANT",
+        label: "Nhân sự tuần tra trang bị đủ Mũ bảo hộ & Áo phản quang",
+        confidence: 98.4,
+        actionTaken: "Đạt chuẩn PPE — Cho phép tiếp cận khu vực Bồn áp suất",
+        severity: "INFO",
+        createdAt: new Date(now - 900_000),
+      },
+      {
+        cameraCode: "CAM-02",
+        cameraName: "CAM-02 (Kiểm định Đóng gói AI QC)",
+        eventType: "QC_PASS",
+        label: "Lô đóng chai Line 01: 120/120 chai đạt chuẩn siết nắp & nhãn",
+        confidence: 99.1,
+        actionTaken: "Cho phép thông qua băng chuyền đóng thùng",
+        severity: "INFO",
+        createdAt: new Date(now - 600_000),
+      },
+      {
+        cameraCode: "CAM-02",
+        cameraName: "CAM-02 (Kiểm định Đóng gói AI QC)",
+        eventType: "QC_REJECT",
+        label: "Phát hiện 01 chai đóng nắp lệch trên băng chuyền #02",
+        confidence: 96.8,
+        actionTaken: "Kích hoạt tay gạt khí nén loại bỏ chai lỗi tự động",
+        severity: "WARN",
+        createdAt: new Date(now - 420_000),
+      },
+      {
+        cameraCode: "CAM-01",
+        cameraName: "CAM-01 (An toàn Lao động PPE & LOTO)",
+        eventType: "PPE_VIOLATION",
+        label: "Cảnh báo: Phát hiện người không đội mũ bảo hộ gần vùng LOTO",
+        confidence: 97.2,
+        actionTaken: "Phát còi cảnh báo hiện trường & ghi nhận nhật ký HSE",
+        severity: "WARN",
+        createdAt: new Date(now - 180_000),
+      },
+    ],
+  });
+
+  console.log("✅ Seed V6.0 hoàn tất: 4 Tài khoản, 8 Thiết bị VSIP-02, 6 Phụ tùng CMMS, 5 Blockchain Blocks (Genesis + 3 HACCP + QCVN), 4 Vision Events, Sổ cái SHA-256 & 2 Biên bản Ca trực!");
 }
 
 main()

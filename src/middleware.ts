@@ -24,7 +24,10 @@ export async function middleware(request: NextRequest) {
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon") ||
-    PUBLIC_PATHS.includes(pathname)
+    PUBLIC_PATHS.includes(pathname) ||
+    pathname.startsWith("/trace/") ||
+    pathname.startsWith("/api/trace/") ||
+    pathname === "/api/blockchain/tamper-test"
   ) {
     return withSecurityHeaders(NextResponse.next());
   }

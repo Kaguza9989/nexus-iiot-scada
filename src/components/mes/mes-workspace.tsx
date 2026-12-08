@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
   FlaskConical,
   Play,
@@ -12,6 +13,7 @@ import {
   Download,
   Printer,
   X,
+  QrCode,
 } from "lucide-react";
 import { BATCH_RECIPES } from "@/lib/recipes";
 import type { ActiveBatchState, PlantSnapshot } from "@/server/engine/plant-engine";
@@ -322,6 +324,12 @@ export function MesWorkspaceClient({
                         </p>
                       </td>
                       <td className="py-3 px-3 text-right space-x-1.5 whitespace-nowrap">
+                        <Link href={`/trace/${b.id}`} target="_blank">
+                          <Button size="sm" variant="outline" className="border-cyan-500/40 text-cyan-400">
+                            <QrCode className="h-3.5 w-3.5" />
+                            Hộ chiếu QR
+                          </Button>
+                        </Link>
                         <Button
                           size="sm"
                           variant="outline"

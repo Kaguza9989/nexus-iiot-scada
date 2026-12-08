@@ -19,6 +19,8 @@ import {
   RotateCcw,
   X,
   CornerDownLeft,
+  ScanEye,
+  Blocks,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -109,6 +111,24 @@ export function CommandPalette({
         badge: "/rules",
         icon: BellRing,
         run: () => router.push("/rules"),
+      },
+      {
+        id: "nav-vision",
+        group: "Phân hệ",
+        label: "Thị giác Máy tính (AI Vision PPE & QC)",
+        keywords: "vision camera ai ppe qc bottle",
+        badge: "/vision",
+        icon: ScanEye,
+        run: () => router.push("/vision"),
+      },
+      {
+        id: "nav-blockchain",
+        group: "Phân hệ",
+        label: "Chuỗi khối Blockchain & QR Traceability",
+        keywords: "blockchain merkle qr passport trace",
+        badge: "/blockchain",
+        icon: Blocks,
+        run: () => router.push("/blockchain"),
       },
       {
         id: "nav-audit",

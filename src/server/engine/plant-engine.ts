@@ -6,6 +6,7 @@ import {
   appendEnvironmentalLedger,
   appendSignedAuditLog,
 } from "@/server/services/ledger.service";
+import { mintBlockchainBlock } from "@/server/services/blockchain.service";
 
 export interface DeviceControlState {
   powerOn?: boolean;
@@ -657,6 +658,21 @@ class HybridPlantEngine {
         source: "MES_SEQUENCER",
         severity: "INFO",
       });
+      await mintBlockchainBlock({
+        blockType: "HACCP_BATCH",
+        refId: this.activeBatch.id,
+        refCode: this.activeBatch.lotNumber,
+        payload: {
+          batchCode: this.activeBatch.batchCode,
+          lotNumber: this.activeBatch.lotNumber,
+          recipeName: recipe.recipeName,
+          volumeLiters: this.activeBatch.volumeLiters,
+          peakTempC: this.batchPeakTempC,
+          holdDurationSec: this.batchHoldDurationSec,
+          haccpStatus,
+        },
+        carbonKgPerBatch: this.round(this.activeBatch.volumeLiters * 0.0178, 2),
+      });
       this.activeBatch = null;
       this.activeRecipeObj = null;
       this.batchElapsedTicks = 0;
@@ -959,6 +975,25 @@ class HybridPlantEngine {
         nh3Ppm: nh3,
         qcvnCompliant: compliant,
       });
+
+      if (this.tickCount % 60 === 0) {
+        await mintBlockchainBlock({
+          blockType: "QCVN_ENV",
+          refId: `ENV-${Date.now()}`,
+          refCode: "QCVN40-VSIP02",
+          payload: {
+            station: "Trạm Quan trắc Môi trường VSIP-02",
+            standard: "QCVN 40:2011/BTNMT (Cột A)",
+            phLevel: ph,
+            wastewaterFlowLpm: ww.metrics.wastewaterFlowLpm ?? 52.0,
+            pm25UgM3: pm,
+            coPpm: co,
+            nh3Ppm: nh3,
+            qcvnCompliant: compliant,
+          },
+          carbonKgPerBatch: this.energy.co2EmissionsKg,
+        });
+      }
     }
 
     this.recordHistoryFrame();

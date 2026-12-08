@@ -1,0 +1,29 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { handleApiError, requireAuth } from "@/lib/rbac";
+import { copilotQuerySchema } from "@/lib/validations";
+import { askIndustrialCopilot } from "@/server/services/copilot.service";
+
+export async function POST(req: NextRequest) {
+  try {
+    await requireAuth();
+    const body = await req.json();
+    const parsed = copilotQuerySchema.safeParse(body);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Câu hỏi không hợp lệ." },
+        { status: 400 }
+      );
+    }
+
+    const reply = await askIndustrialCopilot({
+      message: parsed.data.message,
+      apiKey: parsed.data.apiKey,
+      previousInteractionId: parsed.data.previousInteractionId,
+    });
+
+    return NextResponse.json(reply);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

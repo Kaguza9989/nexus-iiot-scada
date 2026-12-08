@@ -15,6 +15,7 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@google/genai": "^3.8.0",
     "@prisma/client": "6.19.3",
     "bcryptjs": "2.4.3",
     "class-variance-authority": "0.7.1",
@@ -24,6 +25,7 @@
     "lucide-react": "0.511.0",
     "next": "15.5.29",
     "next-themes": "0.4.4",
+    "qrcode": "^1.5.4",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "recharts": "2.15.4",
@@ -33,6 +35,7 @@
   "devDependencies": {
     "@types/bcryptjs": "2.4.6",
     "@types/node": "22.13.10",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "19.0.10",
     "@types/react-dom": "19.0.4",
     "autoprefixer": "10.4.20",

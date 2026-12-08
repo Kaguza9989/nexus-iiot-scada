@@ -146,3 +146,32 @@ export const whatIfSchema = z.object({
 export const setTariffSchema = z.object({
   tariffType: z.enum(["NORMAL", "PEAK"]),
 });
+
+export const copilotQuerySchema = z.object({
+  message: z.string().min(2, "Vui lòng nhập câu hỏi").max(1500),
+  apiKey: z.string().max(200).optional(),
+  previousInteractionId: z.string().max(120).optional(),
+});
+
+export const visionEventSchema = z.object({
+  cameraCode: z.enum(["CAM-01", "CAM-02"]),
+  cameraName: z.string().min(2).max(120),
+  eventType: z.enum(["PPE_COMPLIANT", "PPE_VIOLATION", "QC_PASS", "QC_REJECT", "IMAGE_SCAN"]),
+  label: z.string().min(2).max(200),
+  confidence: z.number().min(0).max(100),
+  actionTaken: z.string().min(2).max(200),
+  severity: z.enum(["INFO", "WARN", "CRITICAL"]).default("INFO"),
+});
+
+export const visionInspectSchema = z.object({
+  cameraCode: z.enum(["CAM-01", "CAM-02"]),
+  imageBase64: z.string().min(20).max(6_000_000),
+  mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]).default("image/jpeg"),
+  fileName: z.string().max(120).optional(),
+  apiKey: z.string().max(200).optional(),
+});
+
+export const tamperTestSchema = z.object({
+  blockId: z.string().min(3),
+  action: z.enum(["TAMPER", "RESTORE"]),
+});

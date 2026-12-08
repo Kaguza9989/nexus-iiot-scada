@@ -258,3 +258,38 @@ model SparePart {
   location         String
   updatedAt        DateTime @updatedAt
 }
+
+model BlockchainBlock {
+  id                  String   @id @default(cuid())
+  blockNumber         Int      @unique
+  blockType           String   // GENESIS | HACCP_BATCH | QCVN_ENV
+  refId               String
+  refCode             String
+  prevHash            String
+  merkleRoot          String
+  txHash              String
+  blockHash           String
+  validatorSignature  String
+  smartContractStatus String   @default("VERIFIED") // VERIFIED | TAMPERED
+  payloadJson         String
+  carbonKgPerBatch    Float    @default(0)
+  minedAtIso          String
+  createdAt           DateTime @default(now())
+
+  @@index([blockNumber])
+  @@index([refId])
+}
+
+model VisionEvent {
+  id          String   @id @default(cuid())
+  cameraCode  String   // CAM-01 | CAM-02
+  cameraName  String
+  eventType   String   // PPE_COMPLIANT | PPE_VIOLATION | QC_PASS | QC_REJECT | IMAGE_SCAN
+  label       String
+  confidence  Float
+  actionTaken String
+  severity    String   @default("INFO") // INFO | WARN | CRITICAL
+  createdAt   DateTime @default(now())
+
+  @@index([cameraCode, createdAt])
+}

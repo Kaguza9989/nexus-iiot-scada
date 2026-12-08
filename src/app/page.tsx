@@ -36,7 +36,7 @@ export default async function HomePage() {
             <div>
               <span className="font-extrabold text-lg tracking-tight">NEXUS SCADA</span>
               <span className="hidden sm:inline-block ml-2 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary/15 text-primary">
-                Bảng điều khiển IIoT Công nghiệp • VSIP-02
+                AI Vision &amp; LLM • Blockchain • Industrial AIoT
               </span>
             </div>
           </div>
@@ -60,7 +60,7 @@ export default async function HomePage() {
           <div className="max-w-5xl mx-auto text-center space-y-6">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border bg-card text-xs font-bold text-primary shadow-sm">
               <Activity className="h-3.5 w-3.5" />
-              <span>Real-Time Bi-Directional IIoT • Digital Twin • ESP32 & MQTT Ready</span>
+              <span>AI Vision &amp; LLM Copilot • Blockchain QR Traceability • Real-Time IIoT SCADA</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-tight">
