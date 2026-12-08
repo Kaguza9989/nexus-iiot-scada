@@ -165,8 +165,17 @@ export function ScadaShell({
         setPaletteOpen((prev) => !prev);
       }
     };
+    const onSetWallboard = (e: Event) => {
+      const next = Boolean((e as CustomEvent<boolean>).detail);
+      setWallboardMode(next);
+      window.dispatchEvent(new CustomEvent("nexus-wallboard-change", { detail: next }));
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("nexus-set-wallboard", onSetWallboard);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("nexus-set-wallboard", onSetWallboard);
+    };
   }, []);
 
   function toggleWallboardMode() {

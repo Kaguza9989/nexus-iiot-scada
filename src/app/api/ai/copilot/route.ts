@@ -1,11 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { getClientIp } from "@/lib/auth";
 import { handleApiError, requireAuth } from "@/lib/rbac";
 import { copilotQuerySchema } from "@/lib/validations";
 import { askIndustrialCopilot } from "@/server/services/copilot.service";
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuth();
+    const session = await requireAuth();
+    const ip = getClientIp(req);
     const body = await req.json();
     const parsed = copilotQuerySchema.safeParse(body);
 
@@ -21,6 +23,8 @@ export async function POST(req: NextRequest) {
       apiKey: parsed.data.apiKey,
       previousInteractionId: parsed.data.previousInteractionId,
       history: parsed.data.history,
+      actor: session,
+      ipAddress: ip,
     });
 
     return NextResponse.json(reply);

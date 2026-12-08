@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import {
   Bot,
   Send,
@@ -10,24 +11,40 @@ import {
   Loader2,
   Copy,
   CheckCircle2,
+  AlertTriangle,
+  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/providers";
 
+interface ExecutedAction {
+  tool: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+interface UiAction {
+  navigateTo?: string;
+  wallboardMode?: boolean;
+  selectDevice?: string;
+}
+
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   engine?: string;
+  executedActions?: ExecutedAction[];
 }
 
 const QUICK_PROMPTS = [
-  "Phân tích tình trạng nhà máy hiện tại",
-  "Tại sao động cơ MTR-01 tăng nhiệt?",
-  "Tối ưu tiết kiệm điện ca này thế nào?",
-  "Soạn Biên bản báo cáo sự cố kỹ thuật",
+  "Mở van làm mát VLV-01 100%",
+  "Bật PID tự động 60°C",
+  "Phân tích tình trạng nhà máy",
+  "Chuyển biểu giá điện cao điểm",
 ];
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
@@ -125,6 +142,7 @@ export function CopilotWidget({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 } = {}) {
+  const router = useRouter();
   const { toast } = useToast();
   const [internalOpen, setInternalOpen] = React.useState(false);
   const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
@@ -214,12 +232,50 @@ export function CopilotWidget({
       const json = (await res.json()) as {
         answer?: string;
         engine?: string;
+        executedActions?: ExecutedAction[];
+        uiActions?: UiAction[];
         error?: string;
       };
       if (!res.ok || !json.answer) {
         toast(json.error || "Không thể kết nối Trợ lý Kỹ thuật ARIA.", "warning");
         return;
       }
+
+      if (json.executedActions && json.executedActions.length > 0) {
+        const okCount = json.executedActions.filter((a) => a.ok).length;
+        const failCount = json.executedActions.length - okCount;
+        if (okCount > 0) {
+          toast(
+            `ARIA đã thực thi ${okCount} lệnh${failCount > 0 ? ` (${failCount} bị từ chối)` : ""}!`,
+            failCount > 0 ? "warning" : "success"
+          );
+        } else {
+          toast(json.executedActions[0]?.detail || "Lệnh bị từ chối.", "warning");
+        }
+        window.dispatchEvent(
+          new CustomEvent("nexus-aria-action", { detail: json.executedActions })
+        );
+        router.refresh();
+      }
+
+      if (json.uiActions && json.uiActions.length > 0) {
+        for (const ui of json.uiActions) {
+          if (ui.navigateTo) {
+            router.push(ui.navigateTo);
+          }
+          if (ui.wallboardMode !== undefined) {
+            window.dispatchEvent(
+              new CustomEvent("nexus-set-wallboard", { detail: ui.wallboardMode })
+            );
+          }
+          if (ui.selectDevice) {
+            window.dispatchEvent(
+              new CustomEvent("nexus-select-device", { detail: ui.selectDevice })
+            );
+          }
+        }
+      }
+
       setMessages((prev) => [
         ...prev,
         {
@@ -227,6 +283,7 @@ export function CopilotWidget({
           role: "assistant",
           content: json.answer!,
           engine: json.engine,
+          executedActions: json.executedActions,
         },
       ]);
     } finally {
@@ -333,6 +390,27 @@ export function CopilotWidget({
                       : "bg-slate-900 border border-slate-800 text-slate-100"
                   }`}
                 >
+                  {m.role === "assistant" && m.executedActions && m.executedActions.length > 0 && (
+                    <div className="mb-2.5 flex flex-wrap gap-1.5 pb-2 border-b border-slate-800/80">
+                      {m.executedActions.map((act, aIdx) => (
+                        <span
+                          key={aIdx}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                            act.ok
+                              ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                              : "bg-rose-500/15 border-rose-500/40 text-rose-300"
+                          }`}
+                        >
+                          {act.ok ? (
+                            <Zap className="h-2.5 w-2.5 shrink-0" />
+                          ) : (
+                            <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                          )}
+                          {act.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {m.role === "assistant" ? (
                     <FormattedMessage content={m.content} />
                   ) : (

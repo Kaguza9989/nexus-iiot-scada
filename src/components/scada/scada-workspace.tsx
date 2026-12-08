@@ -103,6 +103,11 @@ export function ScadaWorkspaceClient({
   const [valveSlider, setValveSlider] = React.useState(valve?.controlState.valvePercent ?? 35);
   const isDraggingFreqRef = React.useRef(false);
   const isDraggingValveRef = React.useRef(false);
+  const lastPidSigRef = React.useRef(
+    initialSnapshot.pid
+      ? `${initialSnapshot.pid.enabled}|${initialSnapshot.pid.setpointTempC}|${initialSnapshot.pid.kp}|${initialSnapshot.pid.ki}|${initialSnapshot.pid.kd}`
+      : ""
+  );
 
   const syncSlidersFromSnapshot = React.useCallback((snap: PlantSnapshot) => {
     const nextMotor = snap.devices.find((d) => d.deviceCode === "MTR-01");
@@ -112,6 +117,17 @@ export function ScadaWorkspaceClient({
     }
     if (!isDraggingValveRef.current && nextValve?.controlState.valvePercent !== undefined) {
       setValveSlider(nextValve.controlState.valvePercent);
+    }
+    if (snap.pid) {
+      const sig = `${snap.pid.enabled}|${snap.pid.setpointTempC}|${snap.pid.kp}|${snap.pid.ki}|${snap.pid.kd}`;
+      if (sig !== lastPidSigRef.current) {
+        lastPidSigRef.current = sig;
+        setPidEnabled(snap.pid.enabled);
+        setPidSetpoint(snap.pid.setpointTempC);
+        setPidKp(snap.pid.kp);
+        setPidKi(snap.pid.ki);
+        setPidKd(snap.pid.kd);
+      }
     }
   }, []);
 
