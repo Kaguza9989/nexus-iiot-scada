@@ -246,6 +246,23 @@ export const AnalyticsService = {
     const mRpm = motor?.metrics.rpm ?? 0;
     const vPct = valve?.controlState.valvePercent ?? 35;
 
+    const lotoDevices = snap.devices.filter((d) => d.lotoLocked);
+    if (lotoDevices.length > 0) {
+      rootCauses.push({
+        severity: "WARNING",
+        deviceCode: lotoDevices.map((d) => d.deviceCode).join(", "),
+        title: `Đang có ${lotoDevices.length} thiết bị được Khóa An toàn Bảo trì (LOTO)`,
+        correlationEvidence: lotoDevices
+          .map((d) => `${d.deviceCode}: ${d.lotoReason || "Đang bảo trì"} (Khóa bởi ${d.lotoLockedBy || "Kỹ sư"})`)
+          .join(" | "),
+        steps: [
+          "Hoàn tất nghiệm thu cơ điện tại hiện trường trước khi gỡ thẻ LOTO.",
+          "Lệnh điều khiển từ xa và dây chuyền MES đang bị khóa liên động bảo vệ kỹ thuật viên.",
+        ],
+        recommendedSpareParts: "Thẻ treo LOTO & Biên bản nghiệm thu bàn giao thiết bị",
+      });
+    }
+
     if (snap.eStopActive) {
       rootCauses.push({
         severity: "CRITICAL",
@@ -327,7 +344,7 @@ export const AnalyticsService = {
         correlationEvidence: `MTR-01: ${mTemp}°C / ${mRpm} RPM; PMP-01: ${pump?.metrics.pressureBar ?? 0} Bar; Kho lạnh: ${cold?.metrics.temperatureC ?? -18.4}°C; Nước thải pH=${ww?.metrics.phLevel ?? 7.1}; Cos φ=${snap.energy.powerFactor}.`,
         steps: [
           "Duy trì chế độ giám sát tự động và lưu vết chuỗi thời gian.",
-          "Có thể kích hoạt Mẻ sản xuất MES hoặc thử nghiệm Fault Injection để kiểm tra phản ứng AI.",
+          "Có thể khởi chạy Mẻ thanh trùng MES hoặc kiểm thử Liên động FAT/SAT khi cần thiết.",
         ],
         recommendedSpareParts: "Không có yêu cầu thay thế linh kiện",
       });
@@ -415,7 +432,7 @@ export const AnalyticsService = {
     return [
       {
         parameter: "Bụi mịn PM2.5",
-        standard: "QCVN 05:2023/BTNMT",
+        standard: "QCVN 05:2023/BTNMT & Tiêu chuẩn OSHA",
         limitLabel: `≤ ${QCVN_THRESHOLDS.pm25Max} µg/m³`,
         unit: "µg/m³",
         ...pmStat,
@@ -423,7 +440,7 @@ export const AnalyticsService = {
       },
       {
         parameter: "Khí độc CO",
-        standard: "QCVN 05:2023/BTNMT",
+        standard: "QCVN 05:2023/BTNMT & Tiêu chuẩn OSHA",
         limitLabel: `≤ ${QCVN_THRESHOLDS.coMax} ppm`,
         unit: "ppm",
         ...coStat,
@@ -431,7 +448,7 @@ export const AnalyticsService = {
       },
       {
         parameter: "Khí Amoniac (NH3)",
-        standard: "QCVN 06:2009/BTNMT",
+        standard: "QCVN 05:2023/BTNMT & Tiêu chuẩn OSHA",
         limitLabel: `≤ ${QCVN_THRESHOLDS.nh3Max} ppm`,
         unit: "ppm",
         ...nh3Stat,
@@ -481,7 +498,7 @@ export const AnalyticsService = {
           .join(",")
       ),
       "",
-      "=== NHAT KY DIEU KHIEN OT & KHOA LIEN DONG (CONTROL AUDIT LOG) ===",
+      "=== NHAT KY SU KIEN & THAO TAC (SOE LOG) ===",
       "Thoi Gian,Muc Do,Nguon,Nguoi Thuc Hien,Vai Tro,Hanh Dong,Thiet Bi,Trang Thai Moi,IP",
       ...logs.map((l) =>
         [

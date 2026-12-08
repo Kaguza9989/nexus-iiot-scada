@@ -21,7 +21,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle, useToast } from "@/components/providers";
 
-const DEMO_ACCOUNTS = [
+const SHIFT_ACCOUNTS = [
   {
     role: "PLANT_DIRECTOR",
     title: "Giám đốc Nhà máy (Toàn quyền OT/IT)",
@@ -113,7 +113,7 @@ export default function LoginPage() {
           <Card className="lg:col-span-5">
             <CardHeader>
               <Badge variant="default" className="w-fit mb-2">
-                OT/IT Security • JWT HttpOnly
+                OT/IT Security • Xác thực Phiên Bảo mật
               </Badge>
               <CardTitle className="text-2xl">Đăng nhập Phòng Điều khiển</CardTitle>
               <CardDescription>
@@ -183,20 +183,20 @@ export default function LoginPage() {
           <Card className="lg:col-span-7 border-primary/30">
             <CardHeader>
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <Badge variant="success">1-Click Demo Cho Ban Giám Khảo</Badge>
+                <Badge variant="default">Môi trường Staging / FAT</Badge>
                 <span className="text-xs text-muted-foreground">
                   Mật khẩu chung: <code className="font-mono font-bold">Nexus@2026!</code>
                 </span>
               </div>
               <CardTitle className="text-xl mt-1">
-                Kiểm thử Phân quyền RBAC 3 Cấp độ (OT/IT)
+                Chuyển nhanh Tài khoản Trực ca (Môi trường Staging/FAT)
               </CardTitle>
               <CardDescription>
-                Đăng nhập nhanh bằng tài khoản thật trong SQLite qua API JWT để kiểm tra quyền điều khiển &amp; chặn thao tác.
+                Đăng nhập nhanh theo vai trò vận hành thực tế tại Nhà máy VSIP-02 để kiểm tra phân quyền điều khiển OT &amp; giám sát HSE.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              {DEMO_ACCOUNTS.map((acc) => {
+              {SHIFT_ACCOUNTS.map((acc) => {
                 const Icon = acc.icon;
                 const busy = loadingRole === acc.role;
                 return (

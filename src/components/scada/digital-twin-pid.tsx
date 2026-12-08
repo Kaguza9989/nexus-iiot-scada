@@ -29,7 +29,11 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
 
   const hasCritical =
     snapshot.eStopActive ||
-    snapshot.activeAlarms.some((a) => a.severity === "CRITICAL" && a.status === "ACTIVE");
+    snapshot.activeAlarms.some(
+      (a) => (a.severity === "CRITICAL" || a.priorityLevel === "HIGH_HIGH") && a.status === "UNACK"
+    );
+
+  const lotoCount = [motor, pump, valve, fan].filter((d) => d?.lotoLocked).length;
 
   const gasDanger = (gas?.metrics.coPpm ?? 0) > 30 || (gas?.metrics.nh3Ppm ?? 0) > 25;
   const motorHot = motorTemp >= 85;
@@ -50,6 +54,11 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
           </span>
         </div>
         <div className="flex items-center gap-2 text-[11px] font-mono">
+          {lotoCount > 0 && (
+            <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 font-extrabold">
+              🔒 LOTO LOCKED ({lotoCount})
+            </span>
+          )}
           {snapshot.eStopActive && (
             <span className="px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-bold animate-pulse">
               E-STOP KÍCH HOẠT
@@ -156,6 +165,14 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
           <text x="52" y="204" textAnchor="middle" fill="#94a3b8" fontSize="10" fontWeight="700">
             PMP-01 • {flowRate.toFixed(0)} L/phút
           </text>
+          {pump?.lotoLocked && (
+            <g transform="translate(8, 138)">
+              <rect x="0" y="0" width="88" height="22" rx="6" fill="#f59e0b" stroke="#fef08a" strokeWidth="1.5" />
+              <text x="44" y="15" textAnchor="middle" fill="#0f172a" fontSize="10" fontWeight="900">
+                🔒 LOTO LOCKED
+              </text>
+            </g>
+          )}
         </g>
 
         {/* 2. PUMP IMPELLER (on pipe) */}
@@ -216,6 +233,14 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
           <text x="62" y="143" textAnchor="middle" fill={motorVib > 5.5 ? "#f87171" : "#94a3b8"} fontSize="10" fontWeight="700">
             Rung: {motorVib.toFixed(2)} mm/s • {motor?.metrics.currentAmp ?? 0}A
           </text>
+          {motor?.lotoLocked && (
+            <g transform="translate(13, -12)">
+              <rect x="0" y="0" width="98" height="22" rx="6" fill="#f59e0b" stroke="#fef08a" strokeWidth="1.5" />
+              <text x="49" y="15" textAnchor="middle" fill="#0f172a" fontSize="10" fontWeight="900">
+                🔒 LOTO LOCKED
+              </text>
+            </g>
+          )}
         </g>
 
         {/* 4. SOLENOID VALVE (VLV-01) */}
@@ -229,6 +254,14 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
           <text x="41" y="72" textAnchor="middle" fill="#38bdf8" fontSize="12" fontWeight="800">
             MỞ {valvePct}%
           </text>
+          {valve?.lotoLocked && (
+            <g transform="translate(3, -12)">
+              <rect x="0" y="0" width="76" height="19" rx="5" fill="#f59e0b" stroke="#fef08a" strokeWidth="1.2" />
+              <text x="38" y="13" textAnchor="middle" fill="#0f172a" fontSize="9" fontWeight="900">
+                🔒 LOTO
+              </text>
+            </g>
+          )}
         </g>
 
         {/* 5. EXHAUST FAN (FAN-01) */}
@@ -250,6 +283,14 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
           <text x="86" y="52" textAnchor="middle" fill={fanRunning ? "#34d399" : "#94a3b8"} fontSize="11" fontWeight="800">
             {fanRunning ? `${fanRpm} RPM` : "STANDBY"}
           </text>
+          {fan?.lotoLocked && (
+            <g transform="translate(22, -10)">
+              <rect x="0" y="0" width="80" height="19" rx="5" fill="#f59e0b" stroke="#fef08a" strokeWidth="1.2" />
+              <text x="40" y="13" textAnchor="middle" fill="#0f172a" fontSize="9" fontWeight="900">
+                🔒 LOTO
+              </text>
+            </g>
+          )}
         </g>
 
         {/* 6. RED WARNING BEACON / LATCHED INDICATOR */}
@@ -275,7 +316,7 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
         <g transform="translate(672, 55)">
           <rect x="0" y="0" width="256" height="60" rx="12" fill="#0f172a" stroke="#1e293b" strokeWidth="2" />
           <text x="14" y="23" fill="#94a3b8" fontSize="10" fontWeight="700">
-            ENV-PM25 • Bụi mịn (QCVN ≤ 50)
+            ENV-PM25 • Bụi mịn (QCVN 05 / OSHA ≤ 50)
           </text>
           <text x="14" y="45" fill="#38bdf8" fontSize="16" fontWeight="800">
             {(pm25?.metrics.pm25UgM3 ?? 0).toFixed(1)} µg/m³
@@ -319,7 +360,7 @@ export function DigitalTwinPid({ snapshot }: { snapshot: PlantSnapshot }) {
         <g transform="translate(672, 208)">
           <rect x="0" y="0" width="256" height="118" rx="12" fill="#0f172a" stroke="#1e293b" strokeWidth="2" />
           <text x="14" y="23" fill="#94a3b8" fontSize="10" fontWeight="700">
-            ENV-WW • Nước thải Đầu ra (QCVN 6.0–9.0)
+            ENV-WW • Nước thải (QCVN 40:2011 Cột A)
           </text>
           <text x="14" y="50" fill="#22d3ee" fontSize="18" fontWeight="800">
             pH: {(ww?.metrics.phLevel ?? 7.1).toFixed(2)} • {(ww?.metrics.wastewaterFlowLpm ?? 50).toFixed(0)} L/p

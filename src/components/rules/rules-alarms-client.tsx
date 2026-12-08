@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { BellRing, Plus, Trash2, CheckCircle2, ShieldAlert, Loader2, Zap } from "lucide-react";
-import { ACTION_LABELS, METRIC_LABELS } from "@/lib/utils";
+import { BellRing, Plus, Trash2, CheckCircle2, ShieldAlert, Loader2, Zap, X } from "lucide-react";
+import { ACTION_LABELS, ALARM_PRIORITY_LABELS, METRIC_LABELS } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,10 +29,14 @@ interface AlarmRow {
   deviceCode: string;
   zone: string;
   severity: string;
+  priorityLevel?: string;
   title: string;
   message: string;
   autoActionTaken: string | null;
   status: string;
+  ackNote?: string | null;
+  acknowledgedBy?: string | null;
+  acknowledgedAt?: string | Date | null;
   createdAt: string | Date;
 }
 
@@ -48,6 +52,10 @@ export function RulesAlarmsClient({
   const { toast } = useToast();
   const [rules, setRules] = React.useState(initialRules);
   const [alarms, setAlarms] = React.useState(initialAlarms);
+  const [alarmTab, setAlarmTab] = React.useState<"ALL" | "UNACK" | "ACK" | "CLEARED">("ALL");
+  const [ackTarget, setAckTarget] = React.useState<AlarmRow | null>(null);
+  const [ackNoteInput, setAckNoteInput] = React.useState("");
+  const [ackBusy, setAckBusy] = React.useState(false);
 
   const [name, setName] = React.useState("");
   const [sourceDeviceCode, setSourceDeviceCode] = React.useState("MTR-01");
@@ -118,29 +126,58 @@ export function RulesAlarmsClient({
     toast("Đã xóa luật tự động hóa.", "info");
   }
 
-  async function updateAlarm(id: string, status: "ACKNOWLEDGED" | "RESOLVED") {
-    const res = await fetch(`/api/alarms/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    if (!res.ok) {
-      const json = (await res.json()) as { error?: string };
-      toast(json.error || "Không thể cập nhật cảnh báo.", "warning");
-      return;
+  async function updateAlarm(id: string, status: "ACK" | "CLEARED", ackNote?: string) {
+    setAckBusy(true);
+    try {
+      const res = await fetch(`/api/alarms/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, ackNote }),
+      });
+      if (!res.ok) {
+        const json = (await res.json()) as { error?: string };
+        toast(json.error || "Không thể cập nhật cảnh báo.", "warning");
+        return;
+      }
+      const json = (await res.json()) as { alarm?: AlarmRow };
+      setAlarms((prev) =>
+        prev.map((a) =>
+          a.id === id
+            ? {
+                ...a,
+                status,
+                ackNote: json.alarm?.ackNote ?? ackNote ?? a.ackNote,
+                acknowledgedBy: json.alarm?.acknowledgedBy ?? a.acknowledgedBy,
+                acknowledgedAt: json.alarm?.acknowledgedAt ?? new Date().toISOString(),
+              }
+            : a
+        )
+      );
+      setAckTarget(null);
+      setAckNoteInput("");
+      toast(`Đã chuyển trạng thái cảnh báo ISA-18.2 sang ${status}`, "success");
+    } finally {
+      setAckBusy(false);
     }
-    setAlarms((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
-    toast(`Đã chuyển trạng thái cảnh báo sang ${status}`, "success");
   }
+
+  const filteredAlarms = React.useMemo(() => {
+    if (alarmTab === "ALL") return alarms;
+    return alarms.filter((a) => a.status === alarmTab);
+  }, [alarms, alarmTab]);
+
+  const unackCount = alarms.filter((a) => a.status === "UNACK").length;
+  const ackCount = alarms.filter((a) => a.status === "ACK").length;
+  const clearedCount = alarms.filter((a) => a.status === "CLEARED").length;
 
   return (
     <div className="space-y-6">
       <div>
         <Badge variant="default" className="mb-1">
-          No-Code Automation &amp; Alarm Engine
+          ISA-18.2 Alarm Lifecycle &amp; Rules Engine
         </Badge>
         <h1 className="text-2xl font-extrabold">
-          Quản lý Cảnh báo &amp; Luật Tự động hóa (IF-THEN)
+          Quản lý Cảnh báo (ISA-18.2) &amp; Luật Tự động hóa (IF-THEN)
         </h1>
         <p className="text-sm text-muted-foreground">
           Kỹ sư tự thiết lập ngưỡng khóa liên động không cần sửa code — Edge Engine đánh giá mỗi 1 giây.
@@ -279,7 +316,7 @@ export function RulesAlarmsClient({
           <CardHeader>
             <CardTitle>Danh sách Luật Đang Cài đặt ({rules.length})</CardTitle>
             <CardDescription>
-              Lưu trong Prisma Database và nạp nóng vào vòng lặp Edge Engine
+              Lưu trong Cơ sở dữ liệu Hệ thống và nạp nóng vào vòng lặp Edge Engine
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -325,13 +362,38 @@ export function RulesAlarmsClient({
         </Card>
       </div>
 
-      {/* Alarm Events */}
+      {/* Alarm Events ISA-18.2 */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <BellRing className="h-5 w-5 text-rose-500" />
-            Lịch sử Cảnh báo Sự cố &amp; Khóa Liên động ({alarms.length})
-          </CardTitle>
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <BellRing className="h-5 w-5 text-rose-500" />
+              Nhật ký Vòng đời Cảnh báo ISA-18.2 ({alarms.length})
+            </CardTitle>
+            <CardDescription>
+              UNACK (Chưa xác nhận) → ACK (Đã tiếp nhận xử lý) → CLEARED (Đã giải tỏa)
+            </CardDescription>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(
+              [
+                { key: "ALL", label: `Tất cả (${alarms.length})` },
+                { key: "UNACK", label: `UNACK (${unackCount})` },
+                { key: "ACK", label: `ACK (${ackCount})` },
+                { key: "CLEARED", label: `CLEARED (${clearedCount})` },
+              ] as const
+            ).map((tab) => (
+              <Button
+                key={tab.key}
+                size="sm"
+                variant={alarmTab === tab.key ? "default" : "outline"}
+                onClick={() => setAlarmTab(tab.key)}
+                className="text-xs"
+              >
+                {tab.label}
+              </Button>
+            ))}
+          </div>
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto">
@@ -339,65 +401,151 @@ export function RulesAlarmsClient({
               <thead>
                 <tr className="border-b uppercase text-muted-foreground">
                   <th className="py-3 px-3">Thời gian</th>
-                  <th className="py-3 px-3">Mức độ</th>
+                  <th className="py-3 px-3">Cấp ưu tiên (ISA-18.2)</th>
                   <th className="py-3 px-3">Thiết bị</th>
-                  <th className="py-3 px-3">Nội dung &amp; Hành động tự động</th>
+                  <th className="py-3 px-3">Nội dung &amp; Ghi chú Xác nhận</th>
                   <th className="py-3 px-3 text-center">Trạng thái</th>
                   <th className="py-3 px-3 text-right">Xử lý</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {alarms.map((a) => (
-                  <tr key={a.id} className="hover:bg-muted/40">
-                    <td className="py-3 px-3 font-mono whitespace-nowrap">
-                      {new Date(a.createdAt).toLocaleString("vi-VN")}
-                    </td>
-                    <td className="py-3 px-3">
-                      <Badge variant={a.severity === "CRITICAL" ? "destructive" : a.severity === "WARNING" ? "warning" : "secondary"}>
-                        <ShieldAlert className="h-3 w-3" /> {a.severity}
-                      </Badge>
-                    </td>
-                    <td className="py-3 px-3 font-mono font-bold">{a.deviceCode}</td>
-                    <td className="py-3 px-3">
-                      <p className="font-bold text-sm">{a.title}</p>
-                      <p className="text-muted-foreground">{a.message}</p>
-                      {a.autoActionTaken && (
-                        <p className="text-cyan-500 font-semibold mt-0.5">⚡ {a.autoActionTaken}</p>
-                      )}
-                    </td>
-                    <td className="py-3 px-3 text-center">
-                      <Badge variant={a.status === "RESOLVED" ? "success" : a.status === "ACKNOWLEDGED" ? "warning" : "destructive"}>
-                        {a.status}
-                      </Badge>
-                    </td>
-                    <td className="py-3 px-3 text-right space-x-1.5 whitespace-nowrap">
-                      {a.status === "ACTIVE" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={!canEdit}
-                          onClick={() => void updateAlarm(a.id, "ACKNOWLEDGED")}
+                {filteredAlarms.map((a) => {
+                  const priority = a.priorityLevel || (a.severity === "CRITICAL" ? "HIGH_HIGH" : a.severity === "WARNING" ? "HIGH" : "LOW");
+                  const isUnack = a.status === "UNACK";
+                  return (
+                    <tr
+                      key={a.id}
+                      className={`hover:bg-muted/40 ${isUnack ? "bg-rose-500/5" : ""}`}
+                    >
+                      <td className="py-3 px-3 font-mono whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          {isUnack && (
+                            <span className="h-2.5 w-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
+                          )}
+                          <span>{new Date(a.createdAt).toLocaleString("vi-VN")}</span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 space-y-1">
+                        <Badge
+                          variant={
+                            priority === "HIGH_HIGH"
+                              ? "destructive"
+                              : priority === "HIGH"
+                              ? "warning"
+                              : "secondary"
+                          }
                         >
-                          Xác nhận
-                        </Button>
-                      )}
-                      {a.status !== "RESOLVED" && (
-                        <Button
-                          size="sm"
-                          disabled={!canEdit}
-                          onClick={() => void updateAlarm(a.id, "RESOLVED")}
+                          <ShieldAlert className="h-3 w-3" /> {priority}
+                        </Badge>
+                        <p className="text-[10px] text-muted-foreground">
+                          {ALARM_PRIORITY_LABELS[priority] || a.severity}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3 font-mono font-bold">{a.deviceCode}</td>
+                      <td className="py-3 px-3">
+                        <p className="font-bold text-sm">{a.title}</p>
+                        <p className="text-muted-foreground">{a.message}</p>
+                        {a.autoActionTaken && (
+                          <p className="text-cyan-500 font-semibold mt-0.5">⚡ {a.autoActionTaken}</p>
+                        )}
+                        {a.ackNote && (
+                          <p className="text-emerald-500 mt-1 text-[11px]">
+                            ✓ Ghi chú ACK: {a.ackNote} {a.acknowledgedBy ? `(${a.acknowledgedBy})` : ""}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <Badge
+                          className={isUnack ? "animate-pulse" : ""}
+                          variant={
+                            a.status === "CLEARED"
+                              ? "success"
+                              : a.status === "ACK"
+                              ? "warning"
+                              : "destructive"
+                          }
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Đóng
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                          {a.status}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-3 text-right space-x-1.5 whitespace-nowrap">
+                        {a.status === "UNACK" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={!canEdit}
+                            onClick={() => {
+                              setAckTarget(a);
+                              setAckNoteInput("");
+                            }}
+                          >
+                            Xác nhận (ACK)
+                          </Button>
+                        )}
+                        {a.status !== "CLEARED" && (
+                          <Button
+                            size="sm"
+                            disabled={!canEdit}
+                            onClick={() => void updateAlarm(a.id, "CLEARED")}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Giải tỏa
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </CardContent>
       </Card>
+
+      {/* ISA-18.2 Acknowledge Dialog */}
+      {ackTarget && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border bg-card p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-extrabold text-base">Xác nhận Cảnh báo ISA-18.2 (ACK)</h3>
+              <button
+                type="button"
+                onClick={() => setAckTarget(null)}
+                className="p-1 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="rounded-xl border bg-muted/30 p-3 text-xs space-y-1">
+              <p className="font-bold">{ackTarget.title}</p>
+              <p className="text-muted-foreground">{ackTarget.message}</p>
+            </div>
+            <div>
+              <label className="text-xs font-bold uppercase text-muted-foreground">
+                Ghi chú biện pháp xử lý (Tùy chọn)
+              </label>
+              <Input
+                value={ackNoteInput}
+                onChange={(e) => setAckNoteInput(e.target.value)}
+                placeholder="VD: Đã cử kỹ thuật viên kiểm tra van làm mát tại hiện trường"
+                className="mt-1"
+                autoFocus
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setAckTarget(null)}>
+                Hủy
+              </Button>
+              <Button
+                disabled={ackBusy}
+                onClick={() => void updateAlarm(ackTarget.id, "ACK", ackNoteInput)}
+              >
+                {ackBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                Xác nhận (ACK)
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

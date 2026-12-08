@@ -1,81 +1,84 @@
-# ⚡ NEXUS SCADA V2.0 — Nền tảng Enterprise IIoT + MES + EMS + CMMS (Bảng D)
+# ⚡ NEXUS SCADA V3.0 — Commercial Industrial IIoT, MES, EMS & CMMS Platform
 
-> **Dự thi HUTECH IT Got Talent — Bảng D (Lĩnh vực Phần mềm / IIoT & Tự động hóa)**  
-> Hệ thống Full-Stack **NEXUS SCADA V2.0** vận hành **100% Bản sao số (Virtual PLC Digital Twin)** tại **Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương)**, tích hợp điều khiển SCADA/HMI thời gian thực, Điều hành Mẻ sản xuất tự động (**MES**), Quản lý Năng lượng & Tín chỉ Carbon (**EMS**), Bảo trì thiết bị (**CMMS**), Trợ lý chẩn đoán gốc rễ (**AI Root-Cause Advisor**) và Cổng mở rộng phần cứng **Edge Gateway (ESP32/PLC)**.
+> **Nền tảng Giám sát Môi trường & Điều khiển Tự động hóa Công nghiệp Toàn diện**  
+> Triển khai cho **Nhà máy Thực phẩm & Đồ uống VSIP-02 (KCN VSIP Bình Dương)** — Tích hợp điều khiển SCADA/HMI thời gian thực, An toàn Bảo trì **LOTO (Lockout/Tagout)**, Vòng đời Cảnh báo chuẩn **ISA-18.2**, Quản lý Giao ca Điện tử **3 Ca**, Điều hành Mẻ sản xuất & Truy xuất **HACCP Batch Genealogy (MES)**, Quản lý Năng lượng **EVN & Carbon (EMS)**, Bảo trì **CMMS** và Cổng kết nối **Edge Gateway (Modbus TCP / OPC-UA / MQTT)**.
 
 ---
 
-## 1. Kiến trúc Tổng thể V2.0 (SCADA + MES + EMS + CMMS)
+## 1. Kiến trúc Hệ thống NEXUS SCADA V3.0
 
 ```mermaid
 flowchart LR
-    subgraph EDGE["Lớp Thiết bị & Bản sao số (VSIP-02)"]
-        VPLC["Virtual PLC Engine\n(Vật lý 1s • 0 RPM Deadband)"]
-        MES_SEQ["MES 4-Stage Sequencer\n(Thanh trùng / UHT / CIP)"]
-        ESP["Edge Gateway SDK\n(ESP32 / PLC REST & MQTT)"]
+    subgraph EDGE["Lớp Trường & Kết nối Thiết bị (VSIP-02)"]
+        PLC["Bộ điều khiển Phân khu A & B\n(MTR-01 • PMP-01 • VLV-01 • FAN-01 • QCVN)"]
+        MES_SEQ["MES 4-Stage & HACCP Sequencer\n(Thanh trùng 75°C / UHT 121°C / CIP)"]
+        ESP["Edge Gateway SDK\n(Modbus TCP / OPC-UA / MQTT / REST)"]
     end
 
-    subgraph CORE["NEXUS SCADA V2.0 Core (Next.js App Router + TypeScript)"]
-        SEC["OT/IT Security\n(JWT HttpOnly • RBAC 3 cấp • E-STOP 2 bước)"]
-        INTERLOCK["Latching Auto-Interlock (<500ms)\n+ Auto CMMS Work Order"]
+    subgraph CORE["NEXUS SCADA V3.0 Core (Next.js App Router + TypeScript)"]
+        SEC["OT/IT Security & Safety\n(RBAC 3 cấp • LOTO Safety • E-STOP 2 bước)"]
+        INTERLOCK["Auto-Interlock (<500ms) &\nISA-18.2 Alarm Lifecycle (UNACK / ACK / CLEARED)"]
         SSE["SSE Real-Time Stream\n(/api/telemetry/stream)"]
         AI["AI Root-Cause Advisor &\nPredictive Maintenance (ISO 10816 • OEE)"]
         EMS["Energy & Carbon EMS\n(kW • kWh • Cos φ • EVN • CO2)"]
+        SHIFT["3-Shift Handover\n(Ca 1 / Ca 2 / Ca 3 Sign-Off)"]
     end
 
-    subgraph DATA["Lưu trữ Dữ liệu Thật (Prisma ORM)"]
-        DB[("SQLite Dev / TimescaleDB Prod\n9 Models: Device, Telemetry, BatchOrder, WorkOrder, EnergySnapshot...")]
+    subgraph DATA["Lưu trữ Chuỗi Thời gian & Nhật ký SOE"]
+        DB[("SQLite / PostgreSQL + TimescaleDB\n10 Models: Device, Telemetry, AlarmEvent, BatchOrder, WorkOrder, ShiftHandover, ControlAuditLog...")]
     end
 
-    MES_SEQ --> VPLC
-    VPLC --> INTERLOCK
+    MES_SEQ --> PLC
+    PLC --> INTERLOCK
     ESP -->|x-device-token| SEC --> INTERLOCK
     INTERLOCK --> SSE --> UI["Industrial HMI / SCADA Dashboard"]
     INTERLOCK --> DB
-    VPLC --> EMS --> DB
+    PLC --> EMS --> DB
+    SHIFT --> DB
     DB --> AI --> UI
 ```
 
 ---
 
-## 2. Các Phân hệ Chức năng Chính
+## 2. Các Tính năng & Phân hệ Vận hành V3.0
 
 1. **Trung tâm SCADA & Digital Twin (`/scada`):**
-   - Sơ đồ P&ID SVG chuyển động theo RPM thực, mực chất lỏng **Bồn Thanh Trùng**, dòng chảy đường ống, trạng thái đèn **`SAFE / ALARM / LATCHED`** và còi Web Audio API.
-   - Bảng điều khiển 2 chiều (Rơ-le, Biến tần `0–60 Hz`, Van `0–100%`), Fault Injection kiểm chứng **Auto-Interlock Latching (< 500ms)**, nhãn thông số tiếng Việt 100%, và nút **E-STOP Toàn Nhà Máy** ngay trên Topbar.
-2. **Điều hành Mẻ Sản Xuất Tự Động — MES (`/mes`):**
-   - 3 công thức thực phẩm VSIP-02 (*Thanh trùng Sữa tươi 75°C*, *Tiệt trùng UHT Nước trái cây 121°C*, *Rửa đường ống CIP tự động*) tự động điều phối 4 giai đoạn trên Virtual PLC (*Bơm nạp liệu → Gia nhiệt & Giữ áp → Làm lạnh nhanh → Xả bồn hoàn tất*).
-3. **Quản lý Năng lượng & Tín chỉ Carbon — EMS (`/ems`):**
-   - Đo thời gian thực `kW`, `kWh` lũy kế ca, hệ số công suất `Cos φ` (cảnh báo khi `< 0.90`), tiền điện EVN (Giờ Bình thường / Cao điểm) và phát thải `CO₂ (kg)`.
-4. **Telemetry & Bảo trì Dự đoán ISO 10816 + OEE (`/analytics`):**
-   - Đồ thị sóng thời gian thực, chẩn đoán sức khỏe vòng bi Z-Score & RUL, chỉ số **OEE** ca sản xuất 8 giờ và nút 1-click tạo phiếu bảo trì CMMS.
-5. **Quản lý Phiếu Bảo Trì Thiết Bị — CMMS (`/cmms`):**
-   - Bảng Kanban 3 cột (*Chờ xử lý → Đang sửa chữa → Hoàn tất nghiệm thu*), tự động sinh phiếu khẩn cấp khi xảy ra Auto-Interlock.
-6. **AI Chẩn đoán Nguyên nhân Gốc rễ (Topbar Drawer), Luật Tự động (`/rules`), Báo cáo QCVN ESG (`/audit`) & Edge Gateway SDK (`/hardware`).**
+   - Sơ đồ P&ID SVG thời gian thực (cánh quạt RPM, mực bồn thanh trùng, dòng chảy đường ống, hiển thị **SP vs PV** và huy hiệu khóa **LOTO** trực quan).
+   - **LOTO Safety Interlock:** Khóa/Mở khóa an toàn bảo trì trên từng thiết bị Zone A (`MTR-01`, `PMP-01`, `VLV-01`, `FAN-01`) kèm lý do & danh tính người khóa; tự động chặn cứng lệnh bật máy từ xa và ngăn khởi chạy mẻ MES.
+   - **FAT/SAT Interlock Test Bench:** Kiểm thử phản hồi khóa liên động `< 500ms` và tự động sinh phiếu bảo trì khẩn cấp CMMS.
+   - **E-STOP Toàn Nhà Máy 2 bước:** Nút dừng khẩn cấp ngay trên Topbar.
+2. **Sản xuất & Truy xuất Nguồn gốc HACCP — MES (`/mes`):**
+   - 3 công thức thực phẩm (*Thanh trùng Sữa tươi 75°C*, *Tiệt trùng UHT Nước trái cây 121°C*, *Rửa đường ống CIP tự động*) kèm tự động cấp **Mã Lô (`LOT-VSIP02-YYYYMMDD-XX`)**.
+   - Ghi nhận nhiệt độ đỉnh (`peakTempC`), thời gian giữ nhiệt (`holdDurationSec`), tự động thẩm định **`PASS` / `HOLD`**, xem **Giấy chứng nhận HACCP** (in PDF) và tải **CSV** (`/api/mes/batches/[id]/export`).
+3. **Vòng đời Cảnh báo Chuẩn ISA-18.2 & Luật Tự động (`/rules`):**
+   - Quản lý ưu tiên (`HIGH_HIGH`, `HIGH`, `LOW`) và vòng đời **`UNACK` → `ACK` (kèm ghi chú xử lý) → `CLEARED`**.
+4. **Quản lý Giao ca Điện tử 3 Ca (Topbar Drawer):**
+   - Hiển thị ca trực hiện tại (*Ca 1: 06:00–14:00*, *Ca 2: 14:00–22:00*, *Ca 3: 22:00–06:00*), tổng hợp tự động kWh, số mẻ hoàn tất, cảnh báo mở, thiết bị LOTO và ký bàn giao ca lưu SOE.
+5. **Năng lượng EMS (`/ems`), Telemetry & OEE (`/analytics`), Bảo trì CMMS (`/cmms`), Nhật ký SOE & QCVN/OSHA ESG (`/audit`) và Cổng Edge Gateway (`/hardware`).**
 
 ---
 
-## 3. Tài khoản Demo 1-Click (Trang `/login`)
+## 3. Phân quyền Tài khoản Trực ca (Môi trường Staging / FAT)
 
 | Vai trò (`role`) | Email đăng nhập | Mật khẩu | Quyền hạn OT/IT |
 | :--- | :--- | :--- | :--- |
-| **Giám đốc Nhà máy (`PLANT_DIRECTOR`)** | `director@nexus-iiot.vn` | `Nexus@2026!` | Toàn quyền điều khiển, E-STOP, MES, EMS, CMMS, Luật tự động & ESG |
-| **Kỹ sư SCADA (`CONTROL_ENGINEER`)** | `engineer@nexus-iiot.vn` | `Nexus@2026!` | Điều khiển Rơ-le, Biến tần, Van, chạy Mẻ MES, xử lý CMMS & Luật |
-| **Nhân viên HSE (`VIEWER`)** | `viewer@nexus-iiot.vn` | `Nexus@2026!` | Chỉ giám sát & xuất báo cáo (bị chặn `403` khi gửi lệnh điều khiển OT) |
+| **Giám đốc Nhà máy (`PLANT_DIRECTOR`)** | `director@nexus-iiot.vn` | `Nexus@2026!` | Toàn quyền OT, LOTO, E-STOP, MES/HACCP, EMS, CMMS, Bàn giao ca & ESG |
+| **Kỹ sư SCADA (`CONTROL_ENGINEER`)** | `engineer@nexus-iiot.vn` | `Nexus@2026!` | Điều khiển Rơ-le, Biến tần, Van, LOTO, ISA-18.2 ACK, MES, CMMS & Giao ca |
+| **Nhân viên HSE (`VIEWER`)** | `viewer@nexus-iiot.vn` | `Nexus@2026!` | Giám sát & xuất báo cáo ESG/HACCP (bị chặn `403` khi gửi lệnh OT/LOTO/MES) |
 
 ---
 
-## 4. Cài đặt & Chạy Nhanh (1 Lệnh cho Ban Giám Khảo)
+## 4. Cài đặt & Triển khai Nhanh
 
 ```bash
-# 1. Cài đặt thư viện
+# 1. Cài đặt dependencies
 npm install
 
-# 2. Tự động tạo .env, khởi tạo SQLite Database V2.0 & nạp đầy đủ dữ liệu mẫu VSIP-02
+# 2. Khởi tạo .env, đồng bộ Database Schema & nạp dữ liệu vận hành VSIP-02 V3.0
 npm run setup
 
-# 3. Khởi chạy hệ thống
+# 3. Chạy ứng dụng
 npm run dev
 ```
 
-Mở trình duyệt tại **`http://localhost:3000`**.
+Truy cập giao diện điều hành tại **`http://localhost:3000`**.

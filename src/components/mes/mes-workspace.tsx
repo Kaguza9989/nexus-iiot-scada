@@ -1,7 +1,18 @@
 "use client";
 
 import * as React from "react";
-import { FlaskConical, Play, Square, CheckCircle2, Clock, Loader2 } from "lucide-react";
+import {
+  FlaskConical,
+  Play,
+  Square,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  FileCheck2,
+  Download,
+  Printer,
+  X,
+} from "lucide-react";
 import { BATCH_RECIPES } from "@/lib/recipes";
 import type { ActiveBatchState, PlantSnapshot } from "@/server/engine/plant-engine";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,14 +23,21 @@ import { useToast } from "@/components/providers";
 interface BatchHistoryRow {
   id: string;
   batchCode: string;
+  lotNumber?: string;
   recipeName: string;
   targetTempC: number;
+  targetPressureBar?: number;
   volumeLiters: number;
+  peakTempC?: number;
+  holdDurationSec?: number;
+  haccpStatus?: string;
+  haccpNote?: string | null;
   currentStageName: string;
   progressPct: number;
   status: string;
   startedByEmail: string;
   startedAt: string | Date;
+  completedAt?: string | Date | null;
 }
 
 export function MesWorkspaceClient({
@@ -35,6 +53,7 @@ export function MesWorkspaceClient({
   const [batches, setBatches] = React.useState(initialBatches);
   const [activeBatch, setActiveBatch] = React.useState<ActiveBatchState | null>(initialActiveBatch);
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
+  const [certBatch, setCertBatch] = React.useState<BatchHistoryRow | null>(null);
 
   const reloadHistory = React.useCallback(async () => {
     const res = await fetch("/api/mes/batches");
@@ -86,7 +105,7 @@ export function MesWorkspaceClient({
       }
       setActiveBatch(json.activeBatch);
       toast(
-        `Đã khởi chạy Mẻ ${json.activeBatch.batchCode} — Virtual PLC đang tự động điều phối Động cơ, Bơm & Van!`,
+        `Đã khởi chạy Mẻ ${json.activeBatch.batchCode} (${json.activeBatch.lotNumber}) — Bộ điều khiển MES đang tự động điều phối Động cơ, Bơm & Van!`,
         "success"
       );
       await reloadHistory();
@@ -115,13 +134,13 @@ export function MesWorkspaceClient({
     <div className="space-y-6">
       <div>
         <Badge variant="default" className="mb-1">
-          MES Batch Recipe Execution • Nhà máy Thực phẩm VSIP-02
+          MES Batch &amp; HACCP Genealogy • Nhà máy Thực phẩm VSIP-02
         </Badge>
         <h1 className="text-2xl sm:text-3xl font-extrabold">
-          Điều hành Mẻ Sản Xuất Tự Động theo Công Thức (MES)
+          Điều hành Mẻ Sản Xuất &amp; Truy xuất Lô HACCP (MES)
         </h1>
         <p className="text-sm text-muted-foreground">
-          Khi chạy một công thức, Virtual PLC tự động điều phối 4 giai đoạn: Bơm nạp liệu → Gia nhiệt &amp; Giữ áp → Làm lạnh nhanh → Xả bồn hoàn tất.
+          Bộ điều phối dây chuyền tự động thực thi 4 giai đoạn: Bơm nạp liệu → Gia nhiệt &amp; Giữ áp → Làm lạnh nhanh → Xả bồn hoàn tất và cấp hồ sơ kiểm định HACCP theo từng Lot.
         </p>
       </div>
 
@@ -130,10 +149,13 @@ export function MesWorkspaceClient({
         <Card className="border-cyan-500/50 bg-cyan-500/5">
           <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <Badge variant="success">ĐANG CHẠY • {activeBatch.batchCode}</Badge>
+                <Badge variant="outline" className="font-mono">
+                  {activeBatch.lotNumber}
+                </Badge>
                 <span className="text-xs font-mono text-muted-foreground">
-                  {activeBatch.volumeLiters} Lít • Mục tiêu {activeBatch.targetTempC}°C / {activeBatch.targetPressureBar} Bar
+                  {activeBatch.volumeLiters} Lít • Mục tiêu {activeBatch.targetTempC}°C • Đỉnh: {activeBatch.peakTempC}°C ({activeBatch.holdDurationSec}s)
                 </span>
               </div>
               <CardTitle className="mt-1.5">{activeBatch.recipeName}</CardTitle>
@@ -234,56 +256,172 @@ export function MesWorkspaceClient({
         ))}
       </div>
 
-      {/* Batch History Table */}
+      {/* Batch History Table & HACCP Genealogy */}
       <Card>
         <CardHeader>
-          <CardTitle>Lịch sử Lệnh Sản Xuất (Prisma DB • {batches.length} mẻ)</CardTitle>
+          <CardTitle>Lịch sử Lệnh Sản Xuất &amp; Truy xuất Lô HACCP ({batches.length} mẻ)</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b uppercase text-muted-foreground">
-                  <th className="py-3 px-3">Mã Mẻ</th>
+                  <th className="py-3 px-3">Mã Lô (Lot) / Mẻ</th>
                   <th className="py-3 px-3">Công thức</th>
-                  <th className="py-3 px-3 text-center">Dung tích</th>
-                  <th className="py-3 px-3 text-center">Tiến độ</th>
+                  <th className="py-3 px-3 text-center">Thông số CCP</th>
                   <th className="py-3 px-3 text-center">Trạng thái</th>
+                  <th className="py-3 px-3 text-center">Đánh giá HACCP</th>
                   <th className="py-3 px-3">Người vận hành</th>
-                  <th className="py-3 px-3 text-right">Thời gian</th>
+                  <th className="py-3 px-3 text-right">Hồ sơ Chất lượng</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {batches.map((b) => (
-                  <tr key={b.id} className="hover:bg-muted/40">
-                    <td className="py-3 px-3 font-mono font-bold text-primary">{b.batchCode}</td>
-                    <td className="py-3 px-3 font-semibold">{b.recipeName}</td>
-                    <td className="py-3 px-3 text-center font-mono">{b.volumeLiters} L</td>
-                    <td className="py-3 px-3 text-center font-bold">{b.progressPct}%</td>
-                    <td className="py-3 px-3 text-center">
-                      <Badge
-                        variant={
-                          b.status === "COMPLETED"
-                            ? "success"
-                            : b.status === "RUNNING"
-                            ? "default"
-                            : "destructive"
-                        }
-                      >
-                        {b.status}
-                      </Badge>
-                    </td>
-                    <td className="py-3 px-3 text-muted-foreground">{b.startedByEmail}</td>
-                    <td className="py-3 px-3 text-right font-mono">
-                      {new Date(b.startedAt).toLocaleString("vi-VN")}
-                    </td>
-                  </tr>
-                ))}
+                {batches.map((b) => {
+                  const haccp = b.haccpStatus || "PENDING";
+                  return (
+                    <tr key={b.id} className="hover:bg-muted/40">
+                      <td className="py-3 px-3 font-mono">
+                        <p className="font-bold text-primary">{b.lotNumber || b.batchCode}</p>
+                        <p className="text-[11px] text-muted-foreground">{b.batchCode} • {b.volumeLiters} L</p>
+                      </td>
+                      <td className="py-3 px-3 font-semibold">{b.recipeName}</td>
+                      <td className="py-3 px-3 text-center font-mono">
+                        <p className="font-bold">{b.peakTempC ?? 0}°C / {b.targetTempC}°C</p>
+                        <p className="text-[11px] text-muted-foreground">Giữ nhiệt: {b.holdDurationSec ?? 0}s</p>
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <Badge
+                          variant={
+                            b.status === "COMPLETED"
+                              ? "success"
+                              : b.status === "RUNNING"
+                              ? "default"
+                              : "destructive"
+                          }
+                        >
+                          {b.status}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <Badge
+                          variant={
+                            haccp === "PASS"
+                              ? "success"
+                              : haccp === "HOLD"
+                              ? "warning"
+                              : "secondary"
+                          }
+                        >
+                          {haccp}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-3 text-muted-foreground">
+                        <p>{b.startedByEmail}</p>
+                        <p className="text-[11px] font-mono">
+                          {new Date(b.startedAt).toLocaleString("vi-VN")}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3 text-right space-x-1.5 whitespace-nowrap">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setCertBatch(b)}
+                        >
+                          <FileCheck2 className="h-3.5 w-3.5" />
+                          Chứng nhận
+                        </Button>
+                        <a href={`/api/mes/batches/${b.id}/export`}>
+                          <Button size="sm" variant="secondary">
+                            <Download className="h-3.5 w-3.5" />
+                            CSV
+                          </Button>
+                        </a>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </CardContent>
       </Card>
+
+      {/* Printable HACCP Batch Genealogy Certificate Modal */}
+      {certBatch && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className="w-full max-w-xl rounded-2xl border bg-card p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b pb-3">
+              <div>
+                <Badge variant={certBatch.haccpStatus === "PASS" ? "success" : "warning"}>
+                  HACCP BATCH GENEALOGY • {certBatch.haccpStatus || "PENDING"}
+                </Badge>
+                <h3 className="text-lg font-extrabold mt-1">
+                  HỒ SƠ KIỂM ĐỊNH CHẤT LƯỢNG LÔ SẢN XUẤT
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Nhà máy Thực phẩm &amp; Đồ uống VSIP-02 (KCN VSIP Bình Dương)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCertBatch(null)}
+                className="p-1 text-muted-foreground hover:text-foreground no-print"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="rounded-xl border p-3 bg-muted/20">
+                <span className="text-muted-foreground">Mã Lô (Lot Number)</span>
+                <p className="font-mono font-bold text-primary text-sm mt-0.5">
+                  {certBatch.lotNumber || certBatch.batchCode}
+                </p>
+              </div>
+              <div className="rounded-xl border p-3 bg-muted/20">
+                <span className="text-muted-foreground">Mã Mẻ / Thể tích</span>
+                <p className="font-mono font-bold text-sm mt-0.5">
+                  {certBatch.batchCode} • {certBatch.volumeLiters} Lít
+                </p>
+              </div>
+              <div className="rounded-xl border p-3 bg-muted/20">
+                <span className="text-muted-foreground">Công thức &amp; Ngưỡng CCP</span>
+                <p className="font-bold mt-0.5">{certBatch.recipeName}</p>
+                <p className="font-mono text-muted-foreground">Mục tiêu ≥ {certBatch.targetTempC}°C</p>
+              </div>
+              <div className="rounded-xl border p-3 bg-muted/20">
+                <span className="text-muted-foreground">Thông số Thanh trùng Thực đạt</span>
+                <p className="font-mono font-bold text-emerald-500 text-sm mt-0.5">
+                  Đỉnh {certBatch.peakTempC ?? 0}°C • Giữ nhiệt {certBatch.holdDurationSec ?? 0}s
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border p-3.5 text-xs space-y-1 bg-muted/10">
+              <p className="font-bold uppercase text-muted-foreground">Kết luận Thẩm định QA/QC HACCP:</p>
+              <p className="font-medium leading-relaxed">
+                {certBatch.haccpNote || "Đang theo dõi thông số CCP trong quá trình thanh trùng."}
+              </p>
+              <p className="text-[11px] text-muted-foreground font-mono pt-1">
+                Kỹ sư khởi tạo: {certBatch.startedByEmail} • Bắt đầu: {new Date(certBatch.startedAt).toLocaleString("vi-VN")}
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 no-print">
+              <a href={`/api/mes/batches/${certBatch.id}/export`}>
+                <Button variant="outline">
+                  <Download className="h-4 w-4" />
+                  Tải CSV HACCP
+                </Button>
+              </a>
+              <Button onClick={() => window.print()}>
+                <Printer className="h-4 w-4" />
+                In Giấy chứng nhận
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

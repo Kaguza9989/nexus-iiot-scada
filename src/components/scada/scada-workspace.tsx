@@ -17,8 +17,10 @@ import {
   Wrench,
   FlaskConical,
   Zap,
+  ShieldOff,
+  Unlock,
 } from "lucide-react";
-import type { PlantSnapshot } from "@/server/engine/plant-engine";
+import type { DeviceSnapshotItem, PlantSnapshot } from "@/server/engine/plant-engine";
 import type { SessionPayload } from "@/lib/auth";
 import { METRIC_DISPLAY, formatVnd } from "@/lib/utils";
 import { IndustrialAudio } from "@/lib/alarm-sound";
@@ -44,6 +46,8 @@ export function ScadaWorkspaceClient({
   const [eStopConfirmInput, setEStopConfirmInput] = React.useState("");
   const [busyAction, setBusyAction] = React.useState(false);
   const [creatingCmms, setCreatingCmms] = React.useState(false);
+  const [lotoModalDevice, setLotoModalDevice] = React.useState<DeviceSnapshotItem | null>(null);
+  const [lotoReasonInput, setLotoReasonInput] = React.useState("Bảo trì cơ điện / Cô lập an toàn");
 
   const canControl = session.role === "PLANT_DIRECTOR" || session.role === "CONTROL_ENGINEER";
 
@@ -97,7 +101,7 @@ export function ScadaWorkspaceClient({
         const latestAlarm = next.activeAlarms[0];
         if (
           latestAlarm &&
-          latestAlarm.status === "ACTIVE" &&
+          latestAlarm.status === "UNACK" &&
           latestAlarm.severity === "CRITICAL" &&
           latestAlarm.id !== lastAlarmIdRef.current
         ) {
@@ -174,7 +178,7 @@ export function ScadaWorkspaceClient({
         snapshot?: PlantSnapshot;
       };
       if (!res.ok) {
-        toast(json.error || "Lỗi giả lập sự cố.", "warning");
+        toast(json.error || "Lỗi kích hoạt kịch bản kiểm thử liên động.", "warning");
         return;
       }
       if (json.snapshot) {
@@ -191,7 +195,7 @@ export function ScadaWorkspaceClient({
           "warning"
         );
       } else {
-        toast(`Đã bơm sự cố ${faultType} để theo dõi bảo trì dự đoán.`, "info");
+        toast(`Đã kích hoạt kịch bản kiểm thử ${faultType} để theo dõi bảo trì dự đoán.`, "info");
       }
     } finally {
       setBusyAction(false);
@@ -222,6 +226,39 @@ export function ScadaWorkspaceClient({
       }
     } finally {
       setCreatingCmms(false);
+    }
+  }
+
+  async function handleLotoToggle(device: DeviceSnapshotItem, lock: boolean, reason?: string) {
+    if (!canControl) {
+      toast("Tài khoản VIEWER không có quyền thao tác khóa LOTO.", "warning");
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const res = await fetch("/api/control/loto", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceCode: device.deviceCode,
+          lotoLocked: lock,
+          reason,
+        }),
+      });
+      const json = (await res.json()) as { error?: string; device?: DeviceSnapshotItem };
+      if (!res.ok) {
+        toast(json.error || "Không thể cập nhật trạng thái LOTO.", "warning");
+        return;
+      }
+      setLotoModalDevice(null);
+      toast(
+        lock
+          ? `Đã Khóa An toàn Bảo trì LOTO trên ${device.deviceCode}!`
+          : `Đã gỡ khóa LOTO trên ${device.deviceCode}.`,
+        lock ? "warning" : "success"
+      );
+    } finally {
+      setBusyAction(false);
     }
   }
 
@@ -269,7 +306,7 @@ export function ScadaWorkspaceClient({
               {streamStatus === "LIVE" ? "SSE STREAMING 1s" : "ĐANG KẾT NỐI LẠI..."}
             </Badge>
             <Badge variant="default">
-              Chế độ Bản sao số (Virtual PLC 100%)
+              Mạng Điều khiển Phân tán OT/IIoT • VSIP-02
             </Badge>
             <Badge variant="outline" className="font-mono text-[11px]">
               <Zap className="h-3 w-3 text-amber-400" />
@@ -427,82 +464,190 @@ export function ScadaWorkspaceClient({
               Bảng Điều khiển Thiết bị Phân khu A (OT Bi-directional)
             </CardTitle>
             <CardDescription>
-              Mọi thao tác gửi thẳng xuống Virtual PLC Engine và ghi vết vào ControlAuditLog
+              Mọi thao tác gửi trực tiếp xuống bộ điều khiển phân khu A và ghi vết vào Nhật ký Sự kiện SOE
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
+              {/* MTR-01 Control + SP/PV + LOTO */}
+              <div className={`rounded-xl border p-3.5 space-y-2.5 ${motor?.lotoLocked ? "border-amber-500 bg-amber-500/10" : "bg-muted/30"}`}>
+                <div className="flex items-center justify-between gap-1">
                   <span className="font-bold text-xs">MTR-01 Động cơ</span>
-                  <Badge variant={motor?.controlState.powerOn ? "success" : "destructive"} className="text-[10px]">
-                    {motor?.status}
-                  </Badge>
+                  <div className="flex items-center gap-1">
+                    {motor?.lotoLocked && (
+                      <Badge variant="warning" className="text-[9px]">LOTO</Badge>
+                    )}
+                    <Badge variant={motor?.controlState.powerOn ? "success" : "destructive"} className="text-[10px]">
+                      {motor?.status}
+                    </Badge>
+                  </div>
                 </div>
-                <Button
-                  size="sm"
-                  variant={motor?.controlState.powerOn ? "destructive" : "default"}
-                  disabled={!canControl || busyAction}
-                  onClick={() =>
-                    void sendDeviceCommand({
-                      deviceCode: "MTR-01",
-                      powerOn: !motor?.controlState.powerOn,
-                    })
-                  }
-                  className="w-full"
-                >
-                  <Power className="h-3.5 w-3.5" />
-                  {motor?.controlState.powerOn ? "Tắt Động cơ" : "Bật Động cơ"}
-                </Button>
+                <div className="text-[11px] font-mono rounded-lg bg-background/70 px-2.5 py-1.5 space-y-0.5">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">SP (Đặt):</span>
+                    <span className="font-bold">{motor?.controlState.powerOn ? `${motor.controlState.frequencyHz ?? 0} Hz` : "0 Hz"}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">PV (Thực):</span>
+                    <span className="font-bold text-cyan-500">{motor?.metrics.rpm ?? 0} RPM • {motor?.metrics.temperatureC ?? 0}°C</span>
+                  </div>
+                </div>
+                <div className="flex gap-1.5">
+                  <Button
+                    size="sm"
+                    variant={motor?.controlState.powerOn ? "destructive" : "default"}
+                    disabled={!canControl || busyAction || Boolean(motor?.lotoLocked)}
+                    onClick={() =>
+                      void sendDeviceCommand({
+                        deviceCode: "MTR-01",
+                        powerOn: !motor?.controlState.powerOn,
+                      })
+                    }
+                    className="flex-1"
+                  >
+                    <Power className="h-3.5 w-3.5" />
+                    {motor?.lotoLocked ? "LOTO" : motor?.controlState.powerOn ? "Tắt" : "Bật"}
+                  </Button>
+                  {motor && (
+                    <Button
+                      size="sm"
+                      variant={motor.lotoLocked ? "outline" : "secondary"}
+                      disabled={!canControl || busyAction}
+                      title={motor.lotoLocked ? "Gỡ khóa LOTO" : "Khóa an toàn bảo trì LOTO"}
+                      onClick={() => {
+                        if (motor.lotoLocked) {
+                          void handleLotoToggle(motor, false);
+                        } else {
+                          setLotoReasonInput("Bảo trì cơ điện / Vòng bi trục chính");
+                          setLotoModalDevice(motor);
+                        }
+                      }}
+                    >
+                      {motor.lotoLocked ? <Unlock className="h-3.5 w-3.5 text-emerald-500" /> : <Lock className="h-3.5 w-3.5 text-amber-500" />}
+                    </Button>
+                  )}
+                </div>
               </div>
 
-              <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-xs">PMP-01 Bơm Thanh Trùng</span>
-                  <Badge variant={pump?.controlState.powerOn ? "success" : "secondary"} className="text-[10px]">
-                    {pump?.status}
-                  </Badge>
+              {/* PMP-01 Control + SP/PV + LOTO */}
+              <div className={`rounded-xl border p-3.5 space-y-2.5 ${pump?.lotoLocked ? "border-amber-500 bg-amber-500/10" : "bg-muted/30"}`}>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-bold text-xs">PMP-01 Bơm &amp; Bồn</span>
+                  <div className="flex items-center gap-1">
+                    {pump?.lotoLocked && (
+                      <Badge variant="warning" className="text-[9px]">LOTO</Badge>
+                    )}
+                    <Badge variant={pump?.controlState.powerOn ? "success" : "secondary"} className="text-[10px]">
+                      {pump?.status}
+                    </Badge>
+                  </div>
                 </div>
-                <Button
-                  size="sm"
-                  variant={pump?.controlState.powerOn ? "destructive" : "default"}
-                  disabled={!canControl || busyAction}
-                  onClick={() =>
-                    void sendDeviceCommand({
-                      deviceCode: "PMP-01",
-                      powerOn: !pump?.controlState.powerOn,
-                    })
-                  }
-                  className="w-full"
-                >
-                  <Power className="h-3.5 w-3.5" />
-                  {pump?.controlState.powerOn ? "Tắt Bơm" : "Bật Bơm"}
-                </Button>
+                <div className="text-[11px] font-mono rounded-lg bg-background/70 px-2.5 py-1.5 space-y-0.5">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">SP (Đặt):</span>
+                    <span className="font-bold">{pump?.controlState.powerOn ? "4.8 Bar / RUN" : "STOP"}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">PV (Thực):</span>
+                    <span className="font-bold text-cyan-500">{pump?.metrics.pressureBar ?? 0} Bar • {pump?.metrics.tankLevelPct ?? 0}%</span>
+                  </div>
+                </div>
+                <div className="flex gap-1.5">
+                  <Button
+                    size="sm"
+                    variant={pump?.controlState.powerOn ? "destructive" : "default"}
+                    disabled={!canControl || busyAction || Boolean(pump?.lotoLocked)}
+                    onClick={() =>
+                      void sendDeviceCommand({
+                        deviceCode: "PMP-01",
+                        powerOn: !pump?.controlState.powerOn,
+                      })
+                    }
+                    className="flex-1"
+                  >
+                    <Power className="h-3.5 w-3.5" />
+                    {pump?.lotoLocked ? "LOTO" : pump?.controlState.powerOn ? "Tắt Bơm" : "Bật Bơm"}
+                  </Button>
+                  {pump && (
+                    <Button
+                      size="sm"
+                      variant={pump.lotoLocked ? "outline" : "secondary"}
+                      disabled={!canControl || busyAction}
+                      title={pump.lotoLocked ? "Gỡ khóa LOTO" : "Khóa an toàn bảo trì LOTO"}
+                      onClick={() => {
+                        if (pump.lotoLocked) {
+                          void handleLotoToggle(pump, false);
+                        } else {
+                          setLotoReasonInput("Kiểm tra phớt cơ khí Bơm & Bồn áp suất");
+                          setLotoModalDevice(pump);
+                        }
+                      }}
+                    >
+                      {pump.lotoLocked ? <Unlock className="h-3.5 w-3.5 text-emerald-500" /> : <Lock className="h-3.5 w-3.5 text-amber-500" />}
+                    </Button>
+                  )}
+                </div>
               </div>
 
-              <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
+              {/* FAN-01 Control + SP/PV + LOTO */}
+              <div className={`rounded-xl border p-3.5 space-y-2.5 ${fan?.lotoLocked ? "border-amber-500 bg-amber-500/10" : "bg-muted/30"}`}>
+                <div className="flex items-center justify-between gap-1">
                   <span className="font-bold text-xs">FAN-01 Quạt Hút</span>
-                  <Badge variant={fan?.controlState.powerOn ? "success" : "secondary"} className="text-[10px]">
-                    {fan?.status}
-                  </Badge>
+                  <div className="flex items-center gap-1">
+                    {fan?.lotoLocked && (
+                      <Badge variant="warning" className="text-[9px]">LOTO</Badge>
+                    )}
+                    <Badge variant={fan?.controlState.powerOn ? "success" : "secondary"} className="text-[10px]">
+                      {fan?.status}
+                    </Badge>
+                  </div>
                 </div>
-                <Button
-                  size="sm"
-                  variant={fan?.controlState.powerOn ? "destructive" : "default"}
-                  disabled={!canControl || busyAction}
-                  onClick={() =>
-                    void sendDeviceCommand({
-                      deviceCode: "FAN-01",
-                      powerOn: !fan?.controlState.powerOn,
-                      fanSpeed: fan?.controlState.powerOn ? 0 : 85,
-                    })
-                  }
-                  className="w-full"
-                >
-                  <Wind className="h-3.5 w-3.5" />
-                  {fan?.controlState.powerOn ? "Tắt Quạt Hút" : "Bật Quạt Hút"}
-                </Button>
+                <div className="text-[11px] font-mono rounded-lg bg-background/70 px-2.5 py-1.5 space-y-0.5">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">SP (Đặt):</span>
+                    <span className="font-bold">{fan?.controlState.powerOn ? `${fan.controlState.fanSpeed ?? 85}%` : "0%"}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">PV (Thực):</span>
+                    <span className="font-bold text-cyan-500">{fan?.metrics.rpm ?? 0} RPM</span>
+                  </div>
+                </div>
+                <div className="flex gap-1.5">
+                  <Button
+                    size="sm"
+                    variant={fan?.controlState.powerOn ? "destructive" : "default"}
+                    disabled={!canControl || busyAction || Boolean(fan?.lotoLocked)}
+                    onClick={() =>
+                      void sendDeviceCommand({
+                        deviceCode: "FAN-01",
+                        powerOn: !fan?.controlState.powerOn,
+                        fanSpeed: fan?.controlState.powerOn ? 0 : 85,
+                      })
+                    }
+                    className="flex-1"
+                  >
+                    <Wind className="h-3.5 w-3.5" />
+                    {fan?.lotoLocked ? "LOTO" : fan?.controlState.powerOn ? "Tắt Quạt" : "Bật Quạt"}
+                  </Button>
+                  {fan && (
+                    <Button
+                      size="sm"
+                      variant={fan.lotoLocked ? "outline" : "secondary"}
+                      disabled={!canControl || busyAction}
+                      title={fan.lotoLocked ? "Gỡ khóa LOTO" : "Khóa an toàn bảo trì LOTO"}
+                      onClick={() => {
+                        if (fan.lotoLocked) {
+                          void handleLotoToggle(fan, false);
+                        } else {
+                          setLotoReasonInput("Vệ sinh cánh quạt & kiểm tra cảm biến hút");
+                          setLotoModalDevice(fan);
+                        }
+                      }}
+                    >
+                      {fan.lotoLocked ? <Unlock className="h-3.5 w-3.5 text-emerald-500" /> : <Lock className="h-3.5 w-3.5 text-amber-500" />}
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -510,14 +655,16 @@ export function ScadaWorkspaceClient({
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span>Tần số Biến tần (MTR-01)</span>
-                  <span className="font-mono text-primary">{freqSlider} Hz ({freqSlider * 30} RPM)</span>
+                  <span className="font-mono text-primary">
+                    SP: {freqSlider} Hz | PV: {motor?.metrics.rpm ?? 0} RPM
+                  </span>
                 </div>
                 <input
                   type="range"
                   min={0}
                   max={60}
                   value={freqSlider}
-                  disabled={!canControl}
+                  disabled={!canControl || Boolean(motor?.lotoLocked)}
                   onMouseDown={() => {
                     isDraggingFreqRef.current = true;
                   }}
@@ -533,14 +680,14 @@ export function ScadaWorkspaceClient({
                     isDraggingFreqRef.current = false;
                     void sendDeviceCommand({ deviceCode: "MTR-01", frequencyHz: freqSlider });
                   }}
-                  className="w-full accent-cyan-500 cursor-pointer"
+                  className="w-full accent-cyan-500 cursor-pointer disabled:opacity-50"
                 />
                 <div className="flex justify-between">
                   <span className="text-[11px] text-muted-foreground">0 Hz – 60 Hz</span>
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={!canControl || busyAction}
+                    disabled={!canControl || busyAction || Boolean(motor?.lotoLocked)}
                     onClick={() =>
                       void sendDeviceCommand({ deviceCode: "MTR-01", frequencyHz: freqSlider })
                     }
@@ -553,14 +700,36 @@ export function ScadaWorkspaceClient({
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span>Độ mở Van Làm mát (VLV-01)</span>
-                  <span className="font-mono text-cyan-500">{valveSlider}%</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-cyan-500">
+                      SP: {valveSlider}% | PV: {valve?.metrics.valveOpenPct ?? 0}%
+                    </span>
+                    {valve && (
+                      <button
+                        type="button"
+                        disabled={!canControl || busyAction}
+                        onClick={() => {
+                          if (valve.lotoLocked) {
+                            void handleLotoToggle(valve, false);
+                          } else {
+                            setLotoReasonInput("Cô lập bảo trì Van điện từ VLV-01");
+                            setLotoModalDevice(valve);
+                          }
+                        }}
+                        className="px-1.5 py-0.5 rounded border text-[10px] font-mono hover:bg-accent cursor-pointer"
+                        title="Khóa / Gỡ LOTO Van VLV-01"
+                      >
+                        {valve.lotoLocked ? "🔓 Gỡ LOTO" : "🔒 LOTO"}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <input
                   type="range"
                   min={0}
                   max={100}
                   value={valveSlider}
-                  disabled={!canControl}
+                  disabled={!canControl || Boolean(valve?.lotoLocked)}
                   onMouseDown={() => {
                     isDraggingValveRef.current = true;
                   }}
@@ -576,14 +745,14 @@ export function ScadaWorkspaceClient({
                     isDraggingValveRef.current = false;
                     void sendDeviceCommand({ deviceCode: "VLV-01", valvePercent: valveSlider });
                   }}
-                  className="w-full accent-cyan-500 cursor-pointer"
+                  className="w-full accent-cyan-500 cursor-pointer disabled:opacity-50"
                 />
                 <div className="flex justify-between">
                   <span className="text-[11px] text-muted-foreground">0% (Đóng) – 100% (Mở hết)</span>
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={!canControl || busyAction}
+                    disabled={!canControl || busyAction || Boolean(valve?.lotoLocked)}
                     onClick={() =>
                       void sendDeviceCommand({ deviceCode: "VLV-01", valvePercent: valveSlider })
                     }
@@ -600,10 +769,10 @@ export function ScadaWorkspaceClient({
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-amber-500">
               <Flame className="h-5 w-5" />
-              Kiểm thử Sự cố &amp; Khóa Liên động (Dành cho Ban Giám Khảo)
+              Bảng Kiểm thử Liên động &amp; Diễn tập An toàn (FAT/SAT Interlock Test Bench)
             </CardTitle>
             <CardDescription>
-              Giả lập sự cố để kiểm chứng Auto-Interlock (&lt;500ms) và tự động tạo Phiếu Bảo Trì CMMS
+              Kích hoạt kịch bản kiểm định khóa liên động (&lt;500ms) và quy trình phát sinh phiếu bảo trì CMMS tự động
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-2.5">
@@ -679,6 +848,11 @@ export function ScadaWorkspaceClient({
                       {dev.deviceCode}
                     </span>
                     <div className="flex items-center gap-1">
+                      {dev.lotoLocked && (
+                        <Badge variant="warning" className="text-[9px] px-1.5">
+                          <Lock className="h-2.5 w-2.5" /> LOTO
+                        </Badge>
+                      )}
                       {dev.isHardwareLive && (
                         <Badge variant="success" className="text-[9px] px-1.5">
                           <Cpu className="h-2.5 w-2.5" /> ESP32
@@ -712,6 +886,54 @@ export function ScadaWorkspaceClient({
           </div>
         </CardContent>
       </Card>
+
+      {/* LOTO Safety Tagging Confirmation Modal */}
+      {lotoModalDevice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border-2 border-amber-500 bg-card p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3 text-amber-500">
+              <ShieldOff className="h-8 w-8 shrink-0" />
+              <div>
+                <h3 className="text-lg font-extrabold">
+                  KHÓA AN TOÀN BẢO TRÌ LOTO ({lotoModalDevice.deviceCode})
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Thiết bị sẽ bị ngắt tải ngay lập tức và chặn mọi lệnh bật máy từ xa / MES cho đến khi Kỹ sư gỡ thẻ LOTO.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase text-muted-foreground">
+                Lý do cô lập thiết bị (Ghi vào Nhật ký SOE):
+              </label>
+              <Input
+                value={lotoReasonInput}
+                onChange={(e) => setLotoReasonInput(e.target.value)}
+                placeholder="VD: Bảo trì vòng bi / Thay phớt bơm"
+                autoFocus
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setLotoModalDevice(null)}>
+                Hủy
+              </Button>
+              <Button
+                variant="default"
+                className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold"
+                disabled={busyAction || !lotoReasonInput.trim()}
+                onClick={() =>
+                  void handleLotoToggle(lotoModalDevice, true, lotoReasonInput.trim())
+                }
+              >
+                <Lock className="h-4 w-4" />
+                Áp dụng Khóa LOTO
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 2-Step E-STOP Safety Confirmation Modal */}
       {eStopModalOpen && (

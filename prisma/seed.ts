@@ -4,8 +4,9 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log("⚙️ Đang khởi tạo dữ liệu mẫu NEXUS SCADA V2.0 (VSIP-02)...");
+  console.log("⚙️ Đang khởi tạo dữ liệu vận hành NEXUS SCADA V3.0 (VSIP-02)...");
 
+  await prisma.shiftHandover.deleteMany();
   await prisma.energySnapshot.deleteMany();
   await prisma.workOrder.deleteMany();
   await prisma.batchOrder.deleteMany();
@@ -294,7 +295,7 @@ async function main() {
 
   await prisma.telemetryReading.createMany({ data: readingsBatch });
 
-  // 5. Lịch sử Cảnh báo & Nhật ký Điều khiển OT
+  // 5. Lịch sử Cảnh báo ISA-18.2 & Nhật ký Sự kiện SOE
   await prisma.alarmEvent.createMany({
     data: [
       {
@@ -302,26 +303,29 @@ async function main() {
         deviceCode: "MTR-01",
         zone: "ZONE_A",
         severity: "WARNING",
+        priorityLevel: "HIGH",
         title: "Kiểm tra định kỳ độ rung vòng bi",
-        message: "Độ rung trục chính đạt 4.7 mm/s trong ca sáng trước khi bôi trơn.",
+        message: "Độ rung trục chính đạt 4.7 mm/s trong ca trước khi bôi trơn.",
         metricKey: "vibrationMmS",
         metricValue: 4.7,
         threshold: 4.5,
         autoActionTaken: "Cảnh báo kỹ sư bảo trì",
-        status: "RESOLVED",
-        acknowledgedBy: engineer.email,
-        acknowledgedAt: new Date(now - 3600_000),
-        resolvedAt: new Date(now - 2400_000),
+        status: "ACK",
+        acknowledgedBy: `${engineer.fullName} (${engineer.email})`,
+        ackNote: "Đã kiểm tra rung động khớp nối, lên lịch bơm mỡ chịu nhiệt ca bảo trì.",
+        acknowledgedAt: new Date(now - 1800_000),
       },
       {
         deviceId: createdDevices["ENV-WW"].id,
         deviceCode: "ENV-WW",
         zone: "ZONE_B",
         severity: "INFO",
+        priorityLevel: "LOW",
         title: "Hiệu chuẩn đầu dò pH Trạm nước thải",
-        message: "Đã hoàn tất hiệu chuẩn dung dịch chuẩn pH 7.00 đạt chuẩn QCVN 40:2011.",
-        status: "RESOLVED",
-        acknowledgedBy: director.email,
+        message: "Đã hoàn tất hiệu chuẩn dung dịch chuẩn pH 7.00 đạt chuẩn QCVN 40:2011/BTNMT (Cột A).",
+        status: "CLEARED",
+        acknowledgedBy: `${director.fullName} (${director.email})`,
+        ackNote: "Nghiệm thu đạt chuẩn đầu dò pH online.",
         acknowledgedAt: new Date(now - 7200_000),
         resolvedAt: new Date(now - 7000_000),
       },
@@ -366,16 +370,26 @@ async function main() {
     ],
   });
 
-  // 6. V2.0 MES Batch Orders (Lịch sử mẻ sản xuất VSIP-02)
+  // 6. V3.0 MES Batch Orders & HACCP Batch Genealogy
+  const todayStamp = (() => {
+    const d = new Date(now);
+    return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+  })();
+
   await prisma.batchOrder.createMany({
     data: [
       {
         batchCode: "VSIP-2026-001",
+        lotNumber: `LOT-VSIP02-${todayStamp}-01`,
         recipeKey: "MILK_PASTEURIZATION_75C",
         recipeName: "Thanh trùng Sữa tươi 75°C",
         targetTempC: 75,
         targetPressureBar: 4.8,
         volumeLiters: 2500,
+        peakTempC: 75.8,
+        holdDurationSec: 320,
+        haccpStatus: "PASS",
+        haccpNote: "Đạt chuẩn CCP HACCP (Nhiệt đỉnh 75.8°C ≥ 73.5°C, giữ nhiệt 320s).",
         currentStageIndex: 3,
         currentStageName: "Hoàn tất Mẻ Sản Xuất",
         progressPct: 100,
@@ -386,11 +400,16 @@ async function main() {
       },
       {
         batchCode: "VSIP-2026-002",
+        lotNumber: `LOT-VSIP02-${todayStamp}-02`,
         recipeKey: "JUICE_UHT_121C",
         recipeName: "Tiệt trùng UHT Nước trái cây 121°C",
         targetTempC: 121,
         targetPressureBar: 6.2,
         volumeLiters: 3000,
+        peakTempC: 121.6,
+        holdDurationSec: 240,
+        haccpStatus: "PASS",
+        haccpNote: "Đạt chuẩn CCP HACCP UHT (Nhiệt đỉnh 121.6°C ≥ 119.5°C, giữ nhiệt 240s).",
         currentStageIndex: 3,
         currentStageName: "Hoàn tất Mẻ Sản Xuất",
         progressPct: 100,
@@ -401,11 +420,16 @@ async function main() {
       },
       {
         batchCode: "VSIP-2026-003",
+        lotNumber: `LOT-VSIP02-${todayStamp}-03`,
         recipeKey: "AUTO_CIP_CLEANING",
         recipeName: "Quy trình Rửa đường ống CIP tự động",
         targetTempC: 68,
         targetPressureBar: 5.1,
         volumeLiters: 1800,
+        peakTempC: 68.5,
+        holdDurationSec: 420,
+        haccpStatus: "PASS",
+        haccpNote: "Đạt chuẩn vệ sinh CIP đường ống thực phẩm trước khi đóng lô.",
         currentStageIndex: 3,
         currentStageName: "Hoàn tất Mẻ Sản Xuất",
         progressPct: 100,
@@ -499,7 +523,49 @@ async function main() {
   }
   await prisma.energySnapshot.createMany({ data: energyBatch });
 
-  console.log("✅ Seed V2.0 hoàn tất: 3 Tài khoản, 8 Thiết bị VSIP-02, 4 Luật, 3 Mẻ MES, 4 Phiếu CMMS, 24 Điểm EMS & 216 Điểm Time-Series!");
+  // 9. V3.0 Shift Handover Logs (Bàn giao Ca trực Điện tử)
+  await prisma.shiftHandover.createMany({
+    data: [
+      {
+        shiftCode: "SHIFT_3",
+        shiftName: "Ca 3 (22:00 - 06:00)",
+        supervisorEmail: engineer.email,
+        supervisorName: engineer.fullName,
+        nextEngineerName: "KS. Nguyễn Hoàng Nam",
+        totalKwh: 382.4,
+        batchesCompleted: 1,
+        activeAlarmsCount: 0,
+        lotoDevicesCount: 0,
+        handoverNotes: "Dây chuyền Thanh trùng & Kho lạnh -18.6°C vận hành ổn định. Đã vệ sinh CIP đường ống lúc 04:30.",
+        safetyChecklist: JSON.stringify([
+          "Kiểm tra áp suất bồn thanh trùng & van an toàn",
+          "Xác nhận không có thiết bị khóa LOTO tồn đọng",
+          "Kiểm tra hệ số công suất Cos φ > 0.90",
+        ]),
+        signedAt: new Date(now - 14 * 3600_000),
+      },
+      {
+        shiftCode: "SHIFT_1",
+        shiftName: "Ca 1 (06:00 - 14:00)",
+        supervisorEmail: director.email,
+        supervisorName: director.fullName,
+        nextEngineerName: engineer.fullName,
+        totalKwh: 418.4,
+        batchesCompleted: 3,
+        activeAlarmsCount: 1,
+        lotoDevicesCount: 0,
+        handoverNotes: "Hoàn tất 3 lô thanh trùng & UHT đạt chuẩn HACCP PASS. Lưu ý theo dõi độ rung vòng bi MTR-01 ở tải cao 48Hz.",
+        safetyChecklist: JSON.stringify([
+          "Kiểm tra áp suất bồn thanh trùng & van an toàn",
+          "Xác nhận không có thiết bị khóa LOTO tồn đọng",
+          "Bàn giao phiếu CMMS WO-260101 cho ca kế tiếp",
+        ]),
+        signedAt: new Date(now - 6 * 3600_000),
+      },
+    ],
+  });
+
+  console.log("✅ Seed V3.0 hoàn tất: 3 Tài khoản, 8 Thiết bị VSIP-02, 4 Luật, 3 Lô HACCP, 4 Phiếu CMMS, 2 Biên bản Ca trực, 24 Điểm EMS & 216 Điểm Time-Series!");
 }
 
 main()

@@ -37,6 +37,10 @@ export interface DeviceSnapshotItem {
   status: string;
   isOnline: boolean;
   isHardwareLive: boolean;
+  lotoLocked: boolean;
+  lotoReason: string | null;
+  lotoLockedBy: string | null;
+  lotoLockedAt: string | null;
   controlState: DeviceControlState;
   metrics: DeviceMetrics;
   lastHeartbeatAt: string;
@@ -47,10 +51,14 @@ export interface ActiveAlarmSummary {
   deviceCode: string;
   zone: string;
   severity: string;
+  priorityLevel: string;
   title: string;
   message: string;
   autoActionTaken: string | null;
   status: string;
+  ackNote: string | null;
+  acknowledgedBy: string | null;
+  acknowledgedAt: string | null;
   createdAt: string;
 }
 
@@ -70,11 +78,15 @@ export interface EnergySnapshotState {
 export interface ActiveBatchState {
   id: string;
   batchCode: string;
+  lotNumber: string;
   recipeKey: string;
   recipeName: string;
   targetTempC: number;
   targetPressureBar: number;
   volumeLiters: number;
+  peakTempC: number;
+  holdDurationSec: number;
+  haccpStatus: string;
   currentStageIndex: number;
   currentStageName: string;
   stageDescription: string;
@@ -157,6 +169,8 @@ class HybridPlantEngine {
   private activeRecipeObj: BatchRecipe | null = null;
   private batchElapsedTicks = 0;
   private lastBatchStageApplied = -1;
+  private batchPeakTempC = 0;
+  private batchHoldDurationSec = 0;
 
   async ensureInitialized() {
     if (this.initialized) return;
@@ -176,9 +190,9 @@ class HybridPlantEngine {
       prisma.device.findMany({ orderBy: [{ zone: "asc" }, { deviceCode: "asc" }] }),
       prisma.automationRule.findMany({ where: { enabled: true } }),
       prisma.alarmEvent.findMany({
-        where: { status: { in: ["ACTIVE", "ACKNOWLEDGED"] } },
+        where: { status: { in: ["UNACK", "ACK"] } },
         orderBy: { createdAt: "desc" },
-        take: 15,
+        take: 20,
       }),
       prisma.energySnapshot.findFirst({ orderBy: { recordedAt: "desc" } }),
       prisma.batchOrder.findFirst({
@@ -199,6 +213,10 @@ class HybridPlantEngine {
         status: d.status,
         isOnline: d.isOnline,
         isHardwareLive: d.isHardwareLive,
+        lotoLocked: d.lotoLocked,
+        lotoReason: d.lotoReason,
+        lotoLockedBy: d.lotoLockedBy,
+        lotoLockedAt: d.lotoLockedAt ? d.lotoLockedAt.toISOString() : null,
         controlState: safeJsonParse<DeviceControlState>(d.controlStateJson, {}),
         metrics: safeJsonParse<DeviceMetrics>(d.lastMetricsJson, {}),
         lastHeartbeatAt: d.lastHeartbeatAt.toISOString(),
@@ -225,10 +243,14 @@ class HybridPlantEngine {
       deviceCode: a.deviceCode,
       zone: a.zone,
       severity: a.severity,
+      priorityLevel: a.priorityLevel,
       title: a.title,
       message: a.message,
       autoActionTaken: a.autoActionTaken,
       status: a.status,
+      ackNote: a.ackNote,
+      acknowledgedBy: a.acknowledgedBy,
+      acknowledgedAt: a.acknowledgedAt ? a.acknowledgedAt.toISOString() : null,
       createdAt: a.createdAt.toISOString(),
     }));
 
@@ -255,14 +277,20 @@ class HybridPlantEngine {
         this.activeRecipeObj = recipe;
         this.batchElapsedTicks = 0;
         this.lastBatchStageApplied = -1;
+        this.batchPeakTempC = runningBatch.peakTempC || 0;
+        this.batchHoldDurationSec = runningBatch.holdDurationSec || 0;
         this.activeBatch = {
           id: runningBatch.id,
           batchCode: runningBatch.batchCode,
+          lotNumber: runningBatch.lotNumber || runningBatch.batchCode,
           recipeKey: runningBatch.recipeKey,
           recipeName: runningBatch.recipeName,
           targetTempC: runningBatch.targetTempC,
           targetPressureBar: runningBatch.targetPressureBar,
           volumeLiters: runningBatch.volumeLiters,
+          peakTempC: this.batchPeakTempC,
+          holdDurationSec: this.batchHoldDurationSec,
+          haccpStatus: runningBatch.haccpStatus || "PENDING",
           currentStageIndex: runningBatch.currentStageIndex,
           currentStageName: runningBatch.currentStageName,
           stageDescription: recipe.stages[runningBatch.currentStageIndex]?.description || "",
@@ -295,19 +323,23 @@ class HybridPlantEngine {
 
   async reloadAlarms() {
     const dbAlarms = await prisma.alarmEvent.findMany({
-      where: { status: { in: ["ACTIVE", "ACKNOWLEDGED"] } },
+      where: { status: { in: ["UNACK", "ACK"] } },
       orderBy: { createdAt: "desc" },
-      take: 15,
+      take: 20,
     });
     this.activeAlarms = dbAlarms.map((a) => ({
       id: a.id,
       deviceCode: a.deviceCode,
       zone: a.zone,
       severity: a.severity,
+      priorityLevel: a.priorityLevel,
       title: a.title,
       message: a.message,
       autoActionTaken: a.autoActionTaken,
       status: a.status,
+      ackNote: a.ackNote,
+      acknowledgedBy: a.acknowledgedBy,
+      acknowledgedAt: a.acknowledgedAt ? a.acknowledgedAt.toISOString() : null,
       createdAt: a.createdAt.toISOString(),
     }));
     this.broadcast();
@@ -369,13 +401,27 @@ class HybridPlantEngine {
 
   private async advanceBatchSequencer() {
     if (!this.activeBatch || !this.activeRecipeObj) return;
-    if (this.eStopActive) {
+    const anyZoneALoto = ["MTR-01", "PMP-01", "VLV-01"].some(
+      (code) => this.devices.get(code)?.lotoLocked
+    );
+    if (this.eStopActive || anyZoneALoto) {
       await prisma.batchOrder.update({
         where: { id: this.activeBatch.id },
-        data: { status: "ABORTED", completedAt: new Date() },
+        data: {
+          status: "ABORTED",
+          completedAt: new Date(),
+          peakTempC: this.batchPeakTempC,
+          holdDurationSec: this.batchHoldDurationSec,
+          haccpStatus: "HOLD",
+          haccpNote: anyZoneALoto
+            ? "Mẻ bị gián đoạn do kích hoạt Khóa LOTO thiết bị — Cách ly lô (HOLD)."
+            : "Mẻ bị gián đoạn do E-STOP — Cách ly lô (HOLD) chờ QA kiểm định.",
+        },
       });
       this.activeBatch = null;
       this.activeRecipeObj = null;
+      this.batchElapsedTicks = 0;
+      this.lastBatchStageApplied = -1;
       return;
     }
 
@@ -396,21 +442,35 @@ class HybridPlantEngine {
     const progressPct = Math.min(100, Math.round((this.batchElapsedTicks / totalTicks) * 100));
     const stageSpec = recipe.stages[stageIdx];
 
+    const motor = this.devices.get("MTR-01");
+    const pump = this.devices.get("PMP-01");
+    const valve = this.devices.get("VLV-01");
+
+    const motorTemp = motor?.metrics.temperatureC ?? 60;
+    const pasteurizerTemp =
+      stageIdx === 1
+        ? Math.max(motorTemp, recipe.targetTempC * 0.94 + this.noise(0.5))
+        : stageIdx === 2
+        ? recipe.targetTempC + 0.4 + this.noise(0.35)
+        : Math.max(motorTemp, recipe.targetTempC * 0.48);
+
+    this.batchPeakTempC = this.round(Math.max(this.batchPeakTempC, pasteurizerTemp), 1);
+    if (stageIdx >= 1 && pasteurizerTemp >= recipe.targetTempC - 2.0) {
+      this.batchHoldDurationSec += 1;
+    }
+
     if (stageIdx !== this.lastBatchStageApplied) {
       this.lastBatchStageApplied = stageIdx;
-      const motor = this.devices.get("MTR-01");
-      const pump = this.devices.get("PMP-01");
-      const valve = this.devices.get("VLV-01");
 
-      if (motor) {
+      if (motor && !motor.lotoLocked) {
         motor.controlState = { powerOn: stageSpec.motorOn, frequencyHz: stageSpec.frequencyHz };
         motor.status = stageSpec.motorOn ? "RUNNING" : "STOPPED";
       }
-      if (pump) {
+      if (pump && !pump.lotoLocked) {
         pump.controlState = { powerOn: stageSpec.pumpOn };
         pump.status = stageSpec.pumpOn ? "RUNNING" : "STOPPED";
       }
-      if (valve) {
+      if (valve && !valve.lotoLocked) {
         valve.controlState = { valvePercent: stageSpec.valvePercent };
         valve.metrics = { valveOpenPct: stageSpec.valvePercent };
         valve.status = stageSpec.valvePercent > 0 ? "RUNNING" : "STOPPED";
@@ -422,12 +482,25 @@ class HybridPlantEngine {
           currentStageIndex: stageIdx,
           currentStageName: stageSpec.name,
           progressPct,
+          peakTempC: this.batchPeakTempC,
+          holdDurationSec: this.batchHoldDurationSec,
+        },
+      });
+    } else if (this.batchElapsedTicks % 5 === 0) {
+      await prisma.batchOrder.update({
+        where: { id: this.activeBatch.id },
+        data: {
+          progressPct,
+          peakTempC: this.batchPeakTempC,
+          holdDurationSec: this.batchHoldDurationSec,
         },
       });
     }
 
     this.activeBatch = {
       ...this.activeBatch,
+      peakTempC: this.batchPeakTempC,
+      holdDurationSec: this.batchHoldDurationSec,
       currentStageIndex: stageIdx,
       currentStageName: stageSpec.name,
       stageDescription: stageSpec.description,
@@ -435,6 +508,15 @@ class HybridPlantEngine {
     };
 
     if (this.batchElapsedTicks >= totalTicks) {
+      const haccpPass =
+        this.batchPeakTempC >= recipe.targetTempC - 1.5 &&
+        this.batchHoldDurationSec >= 5 &&
+        !this.eStopActive;
+      const haccpStatus = haccpPass ? "PASS" : "HOLD";
+      const haccpNote = haccpPass
+        ? `Đạt chuẩn CCP HACCP (Nhiệt đỉnh ${this.batchPeakTempC}°C ≥ ${this.round(recipe.targetTempC - 1.5, 1)}°C, giữ nhiệt ${this.batchHoldDurationSec}s).`
+        : `Tạm giữ kiểm tra QA (Nhiệt đỉnh ${this.batchPeakTempC}°C, thời gian giữ nhiệt ${this.batchHoldDurationSec}s).`;
+
       await prisma.batchOrder.update({
         where: { id: this.activeBatch.id },
         data: {
@@ -442,6 +524,10 @@ class HybridPlantEngine {
           currentStageName: "Hoàn tất Mẻ Sản Xuất",
           progressPct: 100,
           status: "COMPLETED",
+          peakTempC: this.batchPeakTempC,
+          holdDurationSec: this.batchHoldDurationSec,
+          haccpStatus,
+          haccpNote,
           completedAt: new Date(),
         },
       });
@@ -451,7 +537,12 @@ class HybridPlantEngine {
           actorRole: "SYSTEM",
           action: "MES_BATCH_COMPLETED",
           targetDeviceCode: "ZONE_A_LINE",
-          newStateJson: JSON.stringify({ batchCode: this.activeBatch.batchCode, recipe: recipe.recipeName }),
+          newStateJson: JSON.stringify({
+            batchCode: this.activeBatch.batchCode,
+            lotNumber: this.activeBatch.lotNumber,
+            haccpStatus,
+            peakTempC: this.batchPeakTempC,
+          }),
           source: "MES_SEQUENCER",
           severity: "INFO",
         },
@@ -460,6 +551,8 @@ class HybridPlantEngine {
       this.activeRecipeObj = null;
       this.batchElapsedTicks = 0;
       this.lastBatchStageApplied = -1;
+      this.batchPeakTempC = 0;
+      this.batchHoldDurationSec = 0;
     }
   }
 
@@ -492,7 +585,8 @@ class HybridPlantEngine {
 
     // Rolling shift OEE update
     this.shiftPlannedSec += 1;
-    const motorRunningFlag = Boolean(motor?.controlState.powerOn) && !this.eStopActive;
+    const motorRunningFlag =
+      Boolean(motor?.controlState.powerOn) && !this.eStopActive && !Boolean(motor?.lotoLocked);
     if (motorRunningFlag) {
       this.shiftRunSec += 1;
     }
@@ -548,7 +642,8 @@ class HybridPlantEngine {
     }
 
     if (pump && (this.hardwareOverrideUntil.get("PMP-01") ?? 0) <= nowMs) {
-      const running = Boolean(pump.controlState.powerOn) && !this.eStopActive;
+      const running =
+        Boolean(pump.controlState.powerOn) && !this.eStopActive && !Boolean(pump.lotoLocked);
       const motorFreqRatio =
         motor?.controlState.powerOn && !this.eStopActive
           ? (motor.controlState.frequencyHz ?? 42) / 60
@@ -575,7 +670,7 @@ class HybridPlantEngine {
     }
 
     if (fan && (this.hardwareOverrideUntil.get("FAN-01") ?? 0) <= nowMs) {
-      const fanOn = Boolean(fan.controlState.powerOn);
+      const fanOn = Boolean(fan.controlState.powerOn) && !Boolean(fan.lotoLocked);
       const speed = fanOn ? (fan.controlState.fanSpeed ?? 65) : 0;
       fan.metrics = {
         rpm: fanOn ? Math.round(speed * 24 + this.noise(15)) : 0,
@@ -741,10 +836,19 @@ class HybridPlantEngine {
       if (this.activeBatch) {
         await prisma.batchOrder.update({
           where: { id: this.activeBatch.id },
-          data: { status: "ABORTED", completedAt: new Date() },
+          data: {
+            status: "ABORTED",
+            completedAt: new Date(),
+            peakTempC: this.batchPeakTempC,
+            holdDurationSec: this.batchHoldDurationSec,
+            haccpStatus: "HOLD",
+            haccpNote: "Mẻ bị cắt tải khẩn cấp bởi Khóa liên động PLC — Cách ly lô (HOLD).",
+          },
         });
         this.activeBatch = null;
         this.activeRecipeObj = null;
+        this.batchElapsedTicks = 0;
+        this.lastBatchStageApplied = -1;
       }
     } else if (targetAction === "OPEN_VALVE_100") {
       dev.controlState = { ...dev.controlState, valvePercent: 100 };
@@ -825,19 +929,26 @@ class HybridPlantEngine {
             data: { lastTriggeredAt: new Date(), triggerCount: { increment: 1 } },
           });
 
+          const priorityLevel =
+            rule.severity === "CRITICAL"
+              ? "HIGH_HIGH"
+              : rule.severity === "WARNING"
+              ? "HIGH"
+              : "LOW";
           const alarm = await prisma.alarmEvent.create({
             data: {
               deviceId: src.id,
               deviceCode: src.deviceCode,
               zone: src.zone,
               severity: rule.severity,
+              priorityLevel,
               title: rule.name,
               message: `${src.deviceCode}.${rule.metricKey} = ${val} (${rule.operator} ${rule.threshold}) [${triggerOrigin}]`,
               metricKey: rule.metricKey,
               metricValue: val,
               threshold: rule.threshold,
               autoActionTaken: actionSummary,
-              status: "ACTIVE",
+              status: "UNACK",
             },
           });
 
@@ -854,13 +965,17 @@ class HybridPlantEngine {
             deviceCode: alarm.deviceCode,
             zone: alarm.zone,
             severity: alarm.severity,
+            priorityLevel: alarm.priorityLevel,
             title: alarm.title,
             message: alarm.message,
             autoActionTaken: alarm.autoActionTaken,
             status: alarm.status,
+            ackNote: alarm.ackNote,
+            acknowledgedBy: alarm.acknowledgedBy,
+            acknowledgedAt: alarm.acknowledgedAt ? alarm.acknowledgedAt.toISOString() : null,
             createdAt: alarm.createdAt.toISOString(),
           });
-          this.activeAlarms = this.activeAlarms.slice(0, 15);
+          this.activeAlarms = this.activeAlarms.slice(0, 20);
         }
       }
 
@@ -940,6 +1055,14 @@ class HybridPlantEngine {
     if (this.eStopActive) {
       throw new Error("BAD_REQUEST: Hệ thống đang E-STOP. Vui lòng Reset trước khi chạy mẻ sản xuất.");
     }
+    const lotoBlocked = ["MTR-01", "PMP-01", "VLV-01"]
+      .map((code) => this.devices.get(code))
+      .find((d) => d?.lotoLocked);
+    if (lotoBlocked) {
+      throw new Error(
+        `BAD_REQUEST: Không thể khởi chạy mẻ sản xuất vì thiết bị ${lotoBlocked.deviceCode} đang bị Khóa An toàn Bảo trì LOTO (${lotoBlocked.lotoReason || "Đang bảo trì"}).`
+      );
+    }
     if (this.activeBatch) {
       throw new Error(`BAD_REQUEST: Đang có mẻ ${this.activeBatch.batchCode} chạy. Hãy hủy hoặc chờ hoàn tất.`);
     }
@@ -949,17 +1072,29 @@ class HybridPlantEngine {
       throw new Error("NOT_FOUND: Không tìm thấy công thức sản xuất.");
     }
 
-    const batchCode = `VSIP-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
+    const now = new Date();
+    const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+    const todayPrefix = `LOT-VSIP02-${ymd}-`;
+    const todayCount = await prisma.batchOrder.count({
+      where: { lotNumber: { startsWith: todayPrefix } },
+    });
+    const lotNumber = `${todayPrefix}${String(todayCount + 1).padStart(2, "0")}`;
+    const batchCode = `VSIP-${now.getFullYear()}-${Date.now().toString().slice(-4)}`;
     const firstStage = recipe.stages[0];
 
     const created = await prisma.batchOrder.create({
       data: {
         batchCode,
+        lotNumber,
         recipeKey: recipe.recipeKey,
         recipeName: recipe.recipeName,
         targetTempC: recipe.targetTempC,
         targetPressureBar: recipe.targetPressureBar,
         volumeLiters: volumeLiters ?? recipe.defaultVolumeLiters,
+        peakTempC: 0,
+        holdDurationSec: 0,
+        haccpStatus: "PENDING",
+        haccpNote: "Đang giám sát thông số CCP thanh trùng",
         currentStageIndex: 0,
         currentStageName: firstStage.name,
         progressPct: 2,
@@ -971,14 +1106,20 @@ class HybridPlantEngine {
     this.activeRecipeObj = recipe;
     this.batchElapsedTicks = 0;
     this.lastBatchStageApplied = -1;
+    this.batchPeakTempC = 0;
+    this.batchHoldDurationSec = 0;
     this.activeBatch = {
       id: created.id,
       batchCode: created.batchCode,
+      lotNumber: created.lotNumber,
       recipeKey: created.recipeKey,
       recipeName: created.recipeName,
       targetTempC: created.targetTempC,
       targetPressureBar: created.targetPressureBar,
       volumeLiters: created.volumeLiters,
+      peakTempC: 0,
+      holdDurationSec: 0,
+      haccpStatus: "PENDING",
       currentStageIndex: 0,
       currentStageName: firstStage.name,
       stageDescription: firstStage.description,
@@ -995,7 +1136,7 @@ class HybridPlantEngine {
         actorRole: actor.role,
         action: "MES_BATCH_STARTED",
         targetDeviceCode: "ZONE_A_LINE",
-        newStateJson: JSON.stringify({ batchCode, recipeName: recipe.recipeName }),
+        newStateJson: JSON.stringify({ batchCode, lotNumber, recipeName: recipe.recipeName }),
         source: "MES_SEQUENCER",
         ipAddress,
         severity: "INFO",
@@ -1013,7 +1154,14 @@ class HybridPlantEngine {
     }
     const aborted = await prisma.batchOrder.update({
       where: { id: this.activeBatch.id },
-      data: { status: "ABORTED", completedAt: new Date() },
+      data: {
+        status: "ABORTED",
+        completedAt: new Date(),
+        peakTempC: this.batchPeakTempC,
+        holdDurationSec: this.batchHoldDurationSec,
+        haccpStatus: "HOLD",
+        haccpNote: "Mẻ bị hủy thủ công bởi Kỹ sư — Cách ly lô (HOLD) để QA đánh giá.",
+      },
     });
     await prisma.controlAuditLog.create({
       data: {
@@ -1022,7 +1170,7 @@ class HybridPlantEngine {
         actorRole: actor.role,
         action: "MES_BATCH_ABORTED",
         targetDeviceCode: "ZONE_A_LINE",
-        newStateJson: JSON.stringify({ batchCode: aborted.batchCode }),
+        newStateJson: JSON.stringify({ batchCode: aborted.batchCode, lotNumber: aborted.lotNumber }),
         source: "OPERATOR_HMI",
         ipAddress,
         severity: "WARN",
@@ -1032,8 +1180,124 @@ class HybridPlantEngine {
     this.activeRecipeObj = null;
     this.batchElapsedTicks = 0;
     this.lastBatchStageApplied = -1;
+    this.batchPeakTempC = 0;
+    this.batchHoldDurationSec = 0;
     this.broadcast();
     return aborted;
+  }
+
+  async setDeviceLoto(
+    deviceCode: string,
+    lotoLocked: boolean,
+    reason: string | undefined,
+    actor: SessionPayload,
+    ipAddress: string
+  ) {
+    await this.ensureInitialized();
+    const dev = this.devices.get(deviceCode);
+    if (!dev) {
+      throw new Error(`NOT_FOUND: Không tìm thấy thiết bị ${deviceCode}`);
+    }
+
+    const now = new Date();
+    const cleanReason = (reason || "").trim() || "Cô lập an toàn bảo trì cơ điện (LOTO)";
+
+    if (lotoLocked) {
+      dev.lotoLocked = true;
+      dev.lotoReason = cleanReason;
+      dev.lotoLockedBy = actor.fullName;
+      dev.lotoLockedAt = now.toISOString();
+
+      if (dev.deviceCode === "VLV-01") {
+        dev.controlState = { ...dev.controlState, valvePercent: 0 };
+        dev.metrics = { ...dev.metrics, valveOpenPct: 0 };
+      } else {
+        dev.controlState = { ...dev.controlState, powerOn: false, frequencyHz: 0, fanSpeed: 0 };
+        if (dev.deviceCode === "MTR-01") {
+          dev.metrics = { ...dev.metrics, rpm: 0, currentAmp: 0, vibrationMmS: 0.02 };
+        } else if (dev.deviceCode === "FAN-01") {
+          dev.metrics = { ...dev.metrics, rpm: 0 };
+        }
+      }
+      dev.status = "STOPPED";
+
+      if (this.activeBatch && ["MTR-01", "PMP-01", "VLV-01"].includes(dev.deviceCode)) {
+        await prisma.batchOrder.update({
+          where: { id: this.activeBatch.id },
+          data: {
+            status: "ABORTED",
+            completedAt: now,
+            peakTempC: this.batchPeakTempC,
+            holdDurationSec: this.batchHoldDurationSec,
+            haccpStatus: "HOLD",
+            haccpNote: `Mẻ bị dừng do áp dụng LOTO trên ${dev.deviceCode} (${cleanReason}).`,
+          },
+        });
+        this.activeBatch = null;
+        this.activeRecipeObj = null;
+        this.batchElapsedTicks = 0;
+        this.lastBatchStageApplied = -1;
+      }
+
+      await prisma.device.update({
+        where: { deviceCode: dev.deviceCode },
+        data: {
+          lotoLocked: true,
+          lotoReason: cleanReason,
+          lotoLockedBy: actor.fullName,
+          lotoLockedAt: now,
+          status: dev.status,
+          controlStateJson: JSON.stringify(dev.controlState),
+          lastMetricsJson: JSON.stringify(dev.metrics),
+        },
+      });
+
+      await prisma.controlAuditLog.create({
+        data: {
+          actorId: actor.userId,
+          actorEmail: actor.email,
+          actorRole: actor.role,
+          action: "LOTO_APPLIED",
+          targetDeviceCode: dev.deviceCode,
+          newStateJson: JSON.stringify({ lotoLocked: true, reason: cleanReason, lockedBy: actor.fullName }),
+          source: "OPERATOR_HMI",
+          ipAddress,
+          severity: "WARN",
+        },
+      });
+    } else {
+      dev.lotoLocked = false;
+      dev.lotoReason = null;
+      dev.lotoLockedBy = null;
+      dev.lotoLockedAt = null;
+
+      await prisma.device.update({
+        where: { deviceCode: dev.deviceCode },
+        data: {
+          lotoLocked: false,
+          lotoReason: null,
+          lotoLockedBy: null,
+          lotoLockedAt: null,
+        },
+      });
+
+      await prisma.controlAuditLog.create({
+        data: {
+          actorId: actor.userId,
+          actorEmail: actor.email,
+          actorRole: actor.role,
+          action: "LOTO_RELEASED",
+          targetDeviceCode: dev.deviceCode,
+          newStateJson: JSON.stringify({ lotoLocked: false, releasedBy: actor.fullName }),
+          source: "OPERATOR_HMI",
+          ipAddress,
+          severity: "INFO",
+        },
+      });
+    }
+
+    this.broadcast();
+    return dev;
   }
 
   async sendCommand(
@@ -1051,6 +1315,12 @@ class HybridPlantEngine {
     const dev = this.devices.get(cmd.deviceCode);
     if (!dev) {
       throw new Error(`NOT_FOUND: Không tìm thấy thiết bị ${cmd.deviceCode}`);
+    }
+
+    if (dev.lotoLocked) {
+      throw new Error(
+        `BAD_REQUEST: Thiết bị ${dev.deviceCode} đang bị Khóa An toàn Bảo trì LOTO bởi ${dev.lotoLockedBy || "Kỹ sư"} (${dev.lotoReason || "Đang bảo trì"}). Phải gỡ LOTO trước khi thao tác điều khiển từ xa.`
+      );
     }
 
     if (this.eStopActive && cmd.powerOn) {
@@ -1145,8 +1415,8 @@ class HybridPlantEngine {
       }
 
       await prisma.alarmEvent.updateMany({
-        where: { status: { in: ["ACTIVE", "ACKNOWLEDGED"] } },
-        data: { status: "RESOLVED", resolvedAt: new Date() },
+        where: { status: { in: ["UNACK", "ACK"] } },
+        data: { status: "CLEARED", resolvedAt: new Date() },
       });
       await this.reloadAlarms();
 
@@ -1242,10 +1512,19 @@ class HybridPlantEngine {
       if (this.activeBatch) {
         await prisma.batchOrder.update({
           where: { id: this.activeBatch.id },
-          data: { status: "ABORTED", completedAt: new Date() },
+          data: {
+            status: "ABORTED",
+            completedAt: new Date(),
+            peakTempC: this.batchPeakTempC,
+            holdDurationSec: this.batchHoldDurationSec,
+            haccpStatus: "HOLD",
+            haccpNote: "Mẻ bị cắt tải khẩn cấp bởi Khóa liên động PLC — Cách ly lô (HOLD).",
+          },
         });
         this.activeBatch = null;
         this.activeRecipeObj = null;
+        this.batchElapsedTicks = 0;
+        this.lastBatchStageApplied = -1;
       }
 
       for (const dev of this.devices.values()) {
@@ -1280,10 +1559,11 @@ class HybridPlantEngine {
             deviceCode: "ZONE_A_ESTOP",
             zone: "ZONE_A",
             severity: "CRITICAL",
+            priorityLevel: "HIGH_HIGH",
             title: "KÍCH HOẠT DỪNG KHẨN CẤP (E-STOP)",
             message: `Người vận hành ${actor.fullName} đã kích hoạt E-STOP toàn Phân khu A.`,
             autoActionTaken: "Ngắt toàn bộ rơ-le Động cơ/Bơm & mở Van xả áp 100%",
-            status: "ACTIVE",
+            status: "UNACK",
           },
         });
         this.activeAlarms.unshift({
@@ -1291,10 +1571,14 @@ class HybridPlantEngine {
           deviceCode: alarm.deviceCode,
           zone: alarm.zone,
           severity: alarm.severity,
+          priorityLevel: alarm.priorityLevel,
           title: alarm.title,
           message: alarm.message,
           autoActionTaken: alarm.autoActionTaken,
           status: alarm.status,
+          ackNote: alarm.ackNote,
+          acknowledgedBy: alarm.acknowledgedBy,
+          acknowledgedAt: alarm.acknowledgedAt ? alarm.acknowledgedAt.toISOString() : null,
           createdAt: alarm.createdAt.toISOString(),
         });
       }

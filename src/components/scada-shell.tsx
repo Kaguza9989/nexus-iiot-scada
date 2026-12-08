@@ -23,15 +23,17 @@ import {
   OctagonAlert,
   RotateCcw,
   CheckCircle2,
+  Clock,
 } from "lucide-react";
 import type { SessionPayload } from "@/lib/auth";
-import { ROLE_LABELS } from "@/lib/utils";
+import { getCurrentShiftInfo, ROLE_LABELS } from "@/lib/utils";
 import { IndustrialAudio } from "@/lib/alarm-sound";
 import { ThemeToggle, useToast } from "@/components/providers";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AiAdvisorDrawer } from "@/components/scada/ai-advisor-drawer";
+import { ShiftHandoverDrawer } from "@/components/scada/shift-handover-drawer";
 
 const NAV_ITEMS = [
   {
@@ -41,7 +43,7 @@ const NAV_ITEMS = [
   },
   {
     href: "/mes",
-    label: "Mẻ Sản Xuất Tự Động (MES)",
+    label: "Sản xuất & HACCP (MES)",
     icon: FlaskConical,
   },
   {
@@ -51,27 +53,27 @@ const NAV_ITEMS = [
   },
   {
     href: "/analytics",
-    label: "Telemetry & Bảo trì Dự đoán",
+    label: "Telemetry & OEE",
     icon: Activity,
   },
   {
     href: "/cmms",
-    label: "Phiếu Bảo Trì Thiết bị (CMMS)",
+    label: "Bảo trì Thiết bị (CMMS)",
     icon: Wrench,
   },
   {
     href: "/rules",
-    label: "Cảnh báo & Luật Tự động hóa",
+    label: "Cảnh báo ISA-18.2 & Luật",
     icon: BellRing,
   },
   {
     href: "/audit",
-    label: "Nhật ký OT & Báo cáo ESG",
+    label: "Nhật ký SOE & Báo cáo ESG",
     icon: ClipboardCheck,
   },
   {
     href: "/hardware",
-    label: "Cổng Mở Rộng Phần Cứng (Edge SDK)",
+    label: "Cổng Kết nối Edge / PLC",
     icon: Cpu,
   },
 ];
@@ -90,8 +92,10 @@ export function ScadaShell({
   const [soundOn, setSoundOn] = React.useState(true);
   const [clock, setClock] = React.useState("");
 
-  // Global Topbar E-STOP + AI Advisor state
+  // Global Topbar E-STOP + AI Advisor + Shift Handover state
   const [advisorOpen, setAdvisorOpen] = React.useState(false);
+  const [shiftOpen, setShiftOpen] = React.useState(false);
+  const shiftInfo = getCurrentShiftInfo();
   const [eStopActive, setEStopActive] = React.useState(false);
   const [eStopModalOpen, setEStopModalOpen] = React.useState(false);
   const [eStopInput, setEStopInput] = React.useState("");
@@ -209,7 +213,7 @@ export function ScadaShell({
               <div className="flex items-center gap-1.5">
                 <span className="font-extrabold text-lg tracking-tight">NEXUS</span>
                 <Badge variant="default" className="text-[10px] px-1.5 py-0">
-                  V2.0
+                  V3.0
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">IIoT • MES • EMS • CMMS</p>
@@ -230,7 +234,7 @@ export function ScadaShell({
             <div className="flex items-center justify-between text-[11px]">
               <span className="font-bold text-emerald-500 flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                VIRTUAL PLC DIGITAL TWIN
+                DIGITAL TWIN OT/IIOT • LIVE
               </span>
               <span className="font-mono text-muted-foreground tabular-nums">{clock}</span>
             </div>
@@ -275,7 +279,7 @@ export function ScadaShell({
               Bảo mật OT/IT Đa lớp
             </div>
             <p className="text-muted-foreground leading-relaxed">
-              JWT HttpOnly • RBAC {session.role} • E-STOP 2 lớp • Auto-Interlock &lt;500ms
+              RBAC {session.role} • LOTO An toàn • E-STOP 2 lớp • Interlock &lt;500ms
             </p>
           </div>
         </div>
@@ -316,12 +320,15 @@ export function ScadaShell({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-extrabold">NEXUS SCADA V2.0</span>
+                <span className="text-sm font-extrabold">NEXUS SCADA V3.0</span>
                 <Badge
                   variant={session.role === "VIEWER" ? "warning" : "success"}
                   className="text-[10px]"
                 >
                   {ROLE_LABELS[session.role] || session.role}
+                </Badge>
+                <Badge variant="outline" className="text-[10px] font-mono hidden sm:inline-flex">
+                  {shiftInfo.shiftName}
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground truncate">
@@ -331,6 +338,16 @@ export function ScadaShell({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap justify-end">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setShiftOpen(true)}
+              className="border-cyan-500/40 bg-cyan-500/10 text-cyan-500 hover:bg-cyan-500/20 font-bold"
+            >
+              <Clock className="h-4 w-4" />
+              <span className="hidden md:inline">Bàn giao Ca trực</span>
+            </Button>
+
             <Button
               size="sm"
               variant="outline"
@@ -391,6 +408,12 @@ export function ScadaShell({
       <AiAdvisorDrawer
         open={advisorOpen}
         onClose={() => setAdvisorOpen(false)}
+        canOperate={canOperate}
+      />
+
+      <ShiftHandoverDrawer
+        open={shiftOpen}
+        onClose={() => setShiftOpen(false)}
         canOperate={canOperate}
       />
 

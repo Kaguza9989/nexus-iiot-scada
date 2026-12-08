@@ -134,13 +134,13 @@ export function HardwareIntegrationClient({
     <div className="space-y-6">
       <div>
         <Badge variant="default" className="mb-1">
-          Edge Gateway SDK • Virtual PLC Engine 100%
+          Edge Gateway SDK • Modbus TCP / OPC-UA / MQTT
         </Badge>
         <h1 className="text-2xl font-extrabold">
-          Cổng Mở Rộng Edge Gateway (Sẵn sàng đấu nối PLC/ESP32 thực tế - Hệ thống hiện chạy độc lập 100% trên Virtual PLC Engine)
+          Cổng Kết nối Thiết bị Trường &amp; Edge Gateway SDK (PLC / ESP32)
         </h1>
         <p className="text-sm text-muted-foreground">
-          Hệ thống vận hành độc lập hoàn toàn trên Virtual PLC Engine không cần cắm mạch vật lý. Khi triển khai tại Nhà máy Thực phẩm &amp; Đồ uống VSIP-02, mạch ESP32 hoặc PLC chỉ cần gửi JSON kèm <code className="font-mono text-primary">x-device-token</code> tới <code className="font-mono">/api/edge/ingest</code> để đồng bộ cảm biến thật.
+          Giao tiếp hai chiều giữa bộ điều khiển công nghiệp (PLC, ESP32, cảm biến Modbus/MQTT) và trung tâm điều hành VSIP-02 qua REST/MQTT với xác thực <code className="font-mono text-primary">x-device-token</code> tại <code className="font-mono">/api/edge/ingest</code>.
         </p>
       </div>
 
@@ -151,10 +151,10 @@ export function HardwareIntegrationClient({
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
                 <Radio className="h-4 w-4 text-emerald-500" />
-                Kiểm thử Gói tin ESP32 Trực tiếp
+                Kiểm thử Gói tin Edge Telemetry (HTTP POST)
               </CardTitle>
               <CardDescription>
-                Gửi một HTTP POST y như mạch ESP32 thật để kích hoạt huy hiệu ESP32 LIVE trên Sơ đồ P&amp;ID
+                Gửi gói tin chuẩn Edge Gateway để kiểm chứng luồng nạp telemetry &amp; trạng thái ESP32 LIVE trên sơ đồ P&amp;ID
               </CardDescription>
             </CardHeader>
             <CardContent>

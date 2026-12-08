@@ -36,7 +36,7 @@ export default async function HomePage() {
             <div>
               <span className="font-extrabold text-lg tracking-tight">NEXUS SCADA</span>
               <span className="hidden sm:inline-block ml-2 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary/15 text-primary">
-                Bảng D • IIoT Platform
+                Bảng điều khiển IIoT Công nghiệp • VSIP-02
               </span>
             </div>
           </div>
@@ -79,7 +79,7 @@ export default async function HomePage() {
                 href={targetHref}
                 className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-primary text-primary-foreground font-bold shadow-lg shadow-primary/25 hover:bg-primary/90 transition"
               >
-                {session ? "Mở Trung tâm SCADA ngay" : "Đăng nhập 1-Click (Ban Giám Khảo)"}
+                {session ? "Mở Trung tâm SCADA ngay" : "Đăng nhập Hệ thống Vận hành"}
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <a
@@ -140,7 +140,7 @@ export default async function HomePage() {
               <Cpu className="h-8 w-8 text-violet-500" />
               <h2 className="font-bold">4. Cổng Mở Rộng Edge Gateway SDK</h2>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Chạy độc lập 100% bằng Virtual PLC Digital Twin, đồng thời sẵn sàng mã C++ ESP32 &amp; API Token để đấu nối PLC/cảm biến thực tế.
+                Nền tảng thu thập dữ liệu thời gian thực, hỗ trợ đấu nối PLC/Cảm biến Modbus TCP, OPC-UA và Edge Gateway ESP32 qua API Token bảo mật.
               </p>
             </div>
           </div>
@@ -149,10 +149,10 @@ export default async function HomePage() {
             <span className="font-bold text-primary">Tiêu chuẩn Bảo mật Công nghiệp OT/IT:</span>
             <div className="flex flex-wrap gap-3">
               {[
-                "JWT HttpOnly Cookie",
+                "Xác thực Phiên OT Bảo mật & Mã hóa",
                 "RBAC 3 cấp (Director / Engineer / Viewer)",
-                "E-STOP 2-Step Confirmation",
-                "ControlAuditLog & QCVN ESG Export",
+                "LOTO Safety & E-STOP 2-Step Confirmation",
+                "SOE Audit Log & QCVN/OSHA ESG Export",
               ].map((t) => (
                 <span key={t} className="inline-flex items-center gap-1.5 text-muted-foreground">
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />

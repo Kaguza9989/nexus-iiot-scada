@@ -46,13 +46,14 @@ export async function middleware(request: NextRequest) {
     return withSecurityHeaders(NextResponse.redirect(loginUrl));
   }
 
-  // OT Control RBAC Guard: VIEWER cannot mutate OT control, rules, alarms, MES, EMS tariff, or CMMS
+  // OT Control RBAC Guard: VIEWER cannot mutate OT control, rules, alarms, MES, EMS tariff, shifts, or CMMS
   const isControlMutation =
     pathname.startsWith("/api/control/") ||
     ((pathname.startsWith("/api/rules") ||
       pathname.startsWith("/api/alarms") ||
       pathname.startsWith("/api/mes") ||
       pathname.startsWith("/api/cmms") ||
+      pathname.startsWith("/api/shifts") ||
       pathname.startsWith("/api/ems")) &&
       request.method !== "GET");
 

@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { getClientIp } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { handleApiError, requireRoles } from "@/lib/rbac";
 import { alarmActionSchema } from "@/lib/validations";
@@ -14,17 +15,40 @@ export async function PATCH(
     const body = await req.json();
     const parsed = alarmActionSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Trạng thái không hợp lệ." }, { status: 400 });
+      return NextResponse.json(
+        { error: "Trạng thái ISA-18.2 phải là ACK hoặc CLEARED." },
+        { status: 400 }
+      );
     }
 
     const now = new Date();
+    const cleanNote = parsed.data.ackNote?.trim();
     const alarm = await prisma.alarmEvent.update({
       where: { id },
       data: {
         status: parsed.data.status,
-        acknowledgedBy: session.email,
+        acknowledgedBy: `${session.fullName} (${session.email})`,
         acknowledgedAt: now,
-        ...(parsed.data.status === "RESOLVED" ? { resolvedAt: now } : {}),
+        ...(cleanNote ? { ackNote: cleanNote } : {}),
+        ...(parsed.data.status === "CLEARED" ? { resolvedAt: now } : {}),
+      },
+    });
+
+    await prisma.controlAuditLog.create({
+      data: {
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: parsed.data.status === "ACK" ? "ISA182_ALARM_ACK" : "ISA182_ALARM_CLEARED",
+        targetDeviceCode: alarm.deviceCode,
+        newStateJson: JSON.stringify({
+          alarmId: alarm.id,
+          status: parsed.data.status,
+          ackNote: cleanNote || "",
+        }),
+        source: "OPERATOR_HMI",
+        ipAddress: getClientIp(req),
+        severity: "INFO",
       },
     });
 

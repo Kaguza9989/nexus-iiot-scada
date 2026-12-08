@@ -31,10 +31,14 @@ model Device {
   deviceType       String   // MOTOR_VFD | PUMP_TANK | SOLENOID_VALVE | EXHAUST_FAN | PM25_SENSOR | GAS_SENSOR | COLD_ROOM | WASTEWATER
   protocol         String   @default("MODBUS_TCP") // MODBUS_TCP | MQTT_ESP32 | OPC_UA
   status           String   @default("RUNNING") // RUNNING | STOPPED | WARNING | FAULT | INTERLOCK_TRIPPED
-  isOnline         Boolean  @default(true)
-  isHardwareLive   Boolean  @default(false)
-  deviceToken      String   @unique
-  controlStateJson String   @default("{}")
+  isOnline         Boolean   @default(true)
+  isHardwareLive   Boolean   @default(false)
+  deviceToken      String    @unique
+  lotoLocked       Boolean   @default(false)
+  lotoReason       String?
+  lotoLockedBy     String?
+  lotoLockedAt     DateTime?
+  controlStateJson String    @default("{}")
   lastMetricsJson  String   @default("{}")
   lastHeartbeatAt  DateTime @default(now())
   createdAt        DateTime @default(now())
@@ -109,8 +113,10 @@ model AlarmEvent {
   metricValue     Float?
   threshold       Float?
   autoActionTaken String?
-  status          String    @default("ACTIVE") // ACTIVE | ACKNOWLEDGED | RESOLVED
+  priorityLevel   String    @default("HIGH") // HIGH_HIGH | HIGH | LOW
+  status          String    @default("UNACK") // UNACK | ACK | CLEARED
   acknowledgedBy  String?
+  ackNote         String?
   acknowledgedAt  DateTime?
   resolvedAt      DateTime?
   createdAt       DateTime  @default(now())
@@ -151,6 +157,11 @@ model BatchOrder {
   currentStageName  String
   progressPct       Int       @default(0)
   status            String    @default("RUNNING") // RUNNING | COMPLETED | ABORTED
+  lotNumber         String    @default("")
+  peakTempC         Float     @default(0)
+  holdDurationSec   Int       @default(0)
+  haccpStatus       String    @default("PENDING") // PENDING | PASS | HOLD
+  haccpNote         String?
   startedByEmail    String
   startedAt         DateTime  @default(now())
   completedAt       DateTime?
@@ -191,4 +202,22 @@ model EnergySnapshot {
   recordedAt       DateTime @default(now())
 
   @@index([recordedAt])
+}
+
+model ShiftHandover {
+  id                String   @id @default(cuid())
+  shiftCode         String   // SHIFT_1 | SHIFT_2 | SHIFT_3
+  shiftName         String
+  supervisorEmail   String
+  supervisorName    String
+  nextEngineerName  String
+  totalKwh          Float    @default(0)
+  batchesCompleted  Int      @default(0)
+  activeAlarmsCount Int      @default(0)
+  lotoDevicesCount  Int      @default(0)
+  handoverNotes     String
+  safetyChecklist   String   @default("[]")
+  signedAt          DateTime @default(now())
+
+  @@index([signedAt])
 }

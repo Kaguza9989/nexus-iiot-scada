@@ -71,3 +71,38 @@ export const QCVN_THRESHOLDS = {
 export function formatVnd(amount: number): string {
   return new Intl.NumberFormat("vi-VN").format(Math.round(amount)) + " đ";
 }
+
+export const ALARM_PRIORITY_LABELS: Record<string, string> = {
+  HIGH_HIGH: "Khẩn cấp (High-High)",
+  HIGH: "Cảnh báo Cao (High)",
+  LOW: "Thông tin (Low)",
+};
+
+export interface ShiftInfo {
+  shiftCode: "SHIFT_1" | "SHIFT_2" | "SHIFT_3";
+  shiftName: string;
+  timeRange: string;
+}
+
+export function getCurrentShiftInfo(date = new Date()): ShiftInfo {
+  const hour = date.getHours();
+  if (hour >= 6 && hour < 14) {
+    return {
+      shiftCode: "SHIFT_1",
+      shiftName: "Ca 1 (06:00 - 14:00)",
+      timeRange: "06:00 - 14:00",
+    };
+  }
+  if (hour >= 14 && hour < 22) {
+    return {
+      shiftCode: "SHIFT_2",
+      shiftName: "Ca 2 (14:00 - 22:00)",
+      timeRange: "14:00 - 22:00",
+    };
+  }
+  return {
+    shiftCode: "SHIFT_3",
+    shiftName: "Ca 3 (22:00 - 06:00)",
+    timeRange: "22:00 - 06:00",
+  };
+}

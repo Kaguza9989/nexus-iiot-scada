@@ -60,7 +60,20 @@ export const toggleRuleSchema = z.object({
 });
 
 export const alarmActionSchema = z.object({
-  status: z.enum(["ACKNOWLEDGED", "RESOLVED"]),
+  status: z.enum(["ACK", "CLEARED"]),
+  ackNote: z.string().max(300).optional(),
+});
+
+export const lotoSchema = z.object({
+  deviceCode: z.enum(["MTR-01", "PMP-01", "VLV-01", "FAN-01"]),
+  lotoLocked: z.boolean(),
+  reason: z.string().max(240).optional(),
+});
+
+export const shiftHandoverSchema = z.object({
+  nextEngineerName: z.string().min(2, "Vui lòng nhập tên Kỹ sư nhận ca").max(100),
+  handoverNotes: z.string().min(4, "Ghi chú bàn giao tối thiểu 4 ký tự").max(1000),
+  safetyChecklist: z.array(z.string()).default([]),
 });
 
 export const edgeIngestSchema = z.object({

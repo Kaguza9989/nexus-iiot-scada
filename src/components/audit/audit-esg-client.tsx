@@ -45,10 +45,10 @@ export function AuditEsgClient({
             QCVN &amp; OT Audit Compliance
           </Badge>
           <h1 className="text-2xl font-extrabold">
-            Nhật ký Vận hành OT &amp; Báo cáo Tuân thủ Môi trường ESG
+            Nhật ký Sự kiện &amp; Thao tác (SOE Log) &amp; Báo cáo Tuân thủ ESG
           </h1>
           <p className="text-sm text-muted-foreground">
-            Nhà máy Thực phẩm &amp; Đồ uống VSIP-02 (KCN VSIP Bình Dương) — Truy vết thao tác OT, E-STOP, Auto-Interlock và đối chiếu xả thải chuẩn QCVN.
+            Nhà máy Thực phẩm &amp; Đồ uống VSIP-02 (KCN VSIP Bình Dương) — Truy vết sự kiện SOE (LOTO, E-STOP, Auto-Interlock, Bàn giao ca) và đối chiếu chuẩn QCVN 40:2011/BTNMT (Cột A) &amp; QCVN 05:2023/BTNMT / OSHA.
           </p>
         </div>
 
@@ -124,7 +124,7 @@ export function AuditEsgClient({
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <ClipboardCheck className="h-5 w-5 text-primary" />
-            Nhật ký Kiểm toán Lệnh Điều khiển OT ({logs.length} bản ghi gần nhất)
+            Nhật ký Sự kiện &amp; Thao tác SOE ({logs.length} bản ghi gần nhất)
           </CardTitle>
         </CardHeader>
         <CardContent>
