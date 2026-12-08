@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
   Power,
   OctagonAlert,
@@ -13,9 +14,13 @@ import {
   AlertTriangle,
   Cpu,
   Sliders,
+  Wrench,
+  FlaskConical,
+  Zap,
 } from "lucide-react";
 import type { PlantSnapshot } from "@/server/engine/plant-engine";
 import type { SessionPayload } from "@/lib/auth";
+import { METRIC_DISPLAY, formatVnd } from "@/lib/utils";
 import { IndustrialAudio } from "@/lib/alarm-sound";
 import { DigitalTwinPid } from "@/components/scada/digital-twin-pid";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,6 +43,7 @@ export function ScadaWorkspaceClient({
   const [eStopModalOpen, setEStopModalOpen] = React.useState(false);
   const [eStopConfirmInput, setEStopConfirmInput] = React.useState("");
   const [busyAction, setBusyAction] = React.useState(false);
+  const [creatingCmms, setCreatingCmms] = React.useState(false);
 
   const canControl = session.role === "PLANT_DIRECTOR" || session.role === "CONTROL_ENGINEER";
 
@@ -74,7 +80,6 @@ export function ScadaWorkspaceClient({
 
   const lastAlarmIdRef = React.useRef<string | null>(initialSnapshot.activeAlarms[0]?.id ?? null);
 
-  // Connect to Real-time SSE Stream
   React.useEffect(() => {
     const es = new EventSource("/api/telemetry/stream");
 
@@ -100,7 +105,7 @@ export function ScadaWorkspaceClient({
           IndustrialAudio.playAlarmBeep();
         }
       } catch {
-        // Ignore keepalive or malformed frame
+        // Ignore malformed or keepalive frame
       }
     };
 
@@ -111,7 +116,7 @@ export function ScadaWorkspaceClient({
     return () => {
       es.close();
     };
-  }, []);
+  }, [syncSlidersFromSnapshot]);
 
   async function sendDeviceCommand(payload: {
     deviceCode: "MTR-01" | "PMP-01" | "VLV-01" | "FAN-01";
@@ -193,6 +198,33 @@ export function ScadaWorkspaceClient({
     }
   }
 
+  async function handleQuickCmmsFromInterlock() {
+    if (!canControl) {
+      toast("Tài khoản VIEWER không được tạo phiếu CMMS.", "warning");
+      return;
+    }
+    setCreatingCmms(true);
+    try {
+      const res = await fetch("/api/cmms/work-orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceCode: "MTR-01",
+          title: "Kiểm tra khẩn sự cố kích hoạt Auto-Interlock tại VSIP-02",
+          rootCause: snapshot.lastInterlockMessage || "Sự cố quá tải / khóa liên động dây chuyền A",
+          spareParts: "Vòng bi SKF 6308, Cảm biến PT100, Mỡ chịu nhiệt",
+          priority: "URGENT",
+          source: "AUTO_INTERLOCK",
+        }),
+      });
+      if (res.ok) {
+        toast("Đã tạo Phiếu Bảo Trì Khẩn trong phân hệ CMMS!", "success");
+      }
+    } finally {
+      setCreatingCmms(false);
+    }
+  }
+
   async function handleEStop(action: "TRIGGER" | "RESET") {
     setBusyAction(true);
     try {
@@ -227,10 +259,10 @@ export function ScadaWorkspaceClient({
   }
 
   return (
-    <div className="space-y-5">
-      {/* Top Status & E-STOP Strip */}
+    <div className="space-y-6">
+      {/* Top Status & Live Energy Strip */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
+        <div className="space-y-1.5">
           <div className="flex items-center gap-2 flex-wrap">
             <Badge variant={streamStatus === "LIVE" ? "success" : "warning"}>
               <span className="h-2 w-2 rounded-full bg-current animate-pulse" />
@@ -239,13 +271,18 @@ export function ScadaWorkspaceClient({
             <Badge variant="default">
               Chế độ Bản sao số (Virtual PLC 100%)
             </Badge>
+            <Badge variant="outline" className="font-mono text-[11px]">
+              <Zap className="h-3 w-3 text-amber-400" />
+              {snapshot.energy.totalKw} kW • Cos φ: {snapshot.energy.powerFactor} •{" "}
+              {formatVnd(snapshot.energy.estimatedCostVnd)}
+            </Badge>
             {snapshot.lastInterlockLatencyMs !== null && (
               <Badge variant="destructive">
                 Khóa Liên động phản hồi: {snapshot.lastInterlockLatencyMs}ms (&lt;500ms)
               </Badge>
             )}
           </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold mt-1">
+          <h1 className="text-2xl sm:text-3xl font-extrabold leading-tight">
             Trung tâm Điều hành SCADA &amp; Digital Twin
           </h1>
         </div>
@@ -257,6 +294,12 @@ export function ScadaWorkspaceClient({
               Chế độ VIEWER (Chỉ giám sát)
             </Badge>
           )}
+          <Link href="/mes">
+            <Button variant="outline" size="sm">
+              <FlaskConical className="h-4 w-4 text-cyan-500" />
+              Chạy Mẻ Sản Xuất (MES)
+            </Button>
+          </Link>
           {snapshot.eStopActive ? (
             <Button
               variant="outline"
@@ -280,6 +323,38 @@ export function ScadaWorkspaceClient({
           )}
         </div>
       </div>
+
+      {/* Live MES Active Batch Bar (if running) */}
+      {snapshot.activeBatch && (
+        <div className="rounded-2xl border border-cyan-500/40 bg-cyan-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 flex-1">
+            <div className="flex items-center gap-2">
+              <Badge variant="default">MES ĐANG CHẠY: {snapshot.activeBatch.batchCode}</Badge>
+              <span className="text-xs font-bold">{snapshot.activeBatch.recipeName}</span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Giai đoạn: <strong className="text-foreground">{snapshot.activeBatch.currentStageName}</strong> —{" "}
+              {snapshot.activeBatch.stageDescription}
+            </p>
+            <div className="w-full h-2 rounded-full bg-background/80 overflow-hidden mt-1">
+              <div
+                className="h-full bg-cyan-500 transition-all duration-500"
+                style={{ width: `${snapshot.activeBatch.progressPct}%` }}
+              />
+            </div>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="font-mono font-extrabold text-lg text-cyan-400">
+              {snapshot.activeBatch.progressPct}%
+            </span>
+            <Link href="/mes">
+              <Button size="sm" variant="outline">
+                Chi tiết MES
+              </Button>
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* Auto-Interlock Banner (Distinguishes Active Fault vs PLC Latched Safe State) */}
       {snapshot.lastInterlockMessage && (
@@ -317,24 +392,34 @@ export function ScadaWorkspaceClient({
               )}
             </div>
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canControl || busyAction}
-            onClick={() => void injectFault("CLEAR_FAULTS")}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Khôi phục hệ thống
-          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canControl || creatingCmms}
+              onClick={() => void handleQuickCmmsFromInterlock()}
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              Tạo Phiếu CMMS
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canControl || busyAction}
+              onClick={() => void injectFault("CLEAR_FAULTS")}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Khôi phục hệ thống
+            </Button>
+          </div>
         </div>
       )}
 
       {/* Digital Twin P&ID */}
       <DigitalTwinPid snapshot={snapshot} />
 
-      {/* Control Deck + Fault Injection + Live Devices */}
+      {/* Control Deck + Fault Injection */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Remote Actuator Control Deck (Left 7 cols) */}
         <Card className="xl:col-span-7">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -342,13 +427,11 @@ export function ScadaWorkspaceClient({
               Bảng Điều khiển Thiết bị Phân khu A (OT Bi-directional)
             </CardTitle>
             <CardDescription>
-              Mọi thao tác gửi thẳng xuống Edge Engine và ghi vết vào ControlAuditLog
+              Mọi thao tác gửi thẳng xuống Virtual PLC Engine và ghi vết vào ControlAuditLog
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
-            {/* Relay Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* MTR-01 Relay */}
               <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-xs">MTR-01 Động cơ</span>
@@ -373,10 +456,9 @@ export function ScadaWorkspaceClient({
                 </Button>
               </div>
 
-              {/* PMP-01 Relay */}
               <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-xs">PMP-01 Bơm Cao áp</span>
+                  <span className="font-bold text-xs">PMP-01 Bơm Thanh Trùng</span>
                   <Badge variant={pump?.controlState.powerOn ? "success" : "secondary"} className="text-[10px]">
                     {pump?.status}
                   </Badge>
@@ -398,7 +480,6 @@ export function ScadaWorkspaceClient({
                 </Button>
               </div>
 
-              {/* FAN-01 Relay */}
               <div className="rounded-xl border bg-muted/30 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-xs">FAN-01 Quạt Hút</span>
@@ -425,7 +506,6 @@ export function ScadaWorkspaceClient({
               </div>
             </div>
 
-            {/* Sliders: VFD Frequency Hz + Valve Open % */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t">
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
@@ -516,7 +596,6 @@ export function ScadaWorkspaceClient({
           </CardContent>
         </Card>
 
-        {/* Fault Injection Panel for Judges (Right 5 cols) */}
         <Card className="xl:col-span-5 border-amber-500/35">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-amber-500">
@@ -524,7 +603,7 @@ export function ScadaWorkspaceClient({
               Kiểm thử Sự cố &amp; Khóa Liên động (Dành cho Ban Giám Khảo)
             </CardTitle>
             <CardDescription>
-              Giả lập sự cố thực tế để chứng minh Auto-Interlock ngắt máy &amp; xử lý trong &lt; 500ms
+              Giả lập sự cố để kiểm chứng Auto-Interlock (&lt;500ms) và tự động tạo Phiếu Bảo Trì CMMS
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-2.5">
@@ -535,7 +614,7 @@ export function ScadaWorkspaceClient({
               className="w-full justify-between border-rose-500/40 hover:bg-rose-500/10"
             >
               <span>🔥 Kẹt động cơ gây quá nhiệt (&gt; 95°C)</span>
-              <Badge variant="destructive" className="text-[10px]">Auto-Trip</Badge>
+              <Badge variant="destructive" className="text-[10px]">Auto-Trip + CMMS</Badge>
             </Button>
 
             <Button
@@ -571,7 +650,7 @@ export function ScadaWorkspaceClient({
         </Card>
       </div>
 
-      {/* 8 Devices Live Matrix */}
+      {/* 8 Devices Live Matrix with Vietnamese Metric Labels */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -614,13 +693,18 @@ export function ScadaWorkspaceClient({
                     </div>
                   </div>
                   <p className="text-xs font-bold truncate">{dev.name}</p>
-                  <div className="text-[11px] font-mono text-muted-foreground space-y-0.5 tabular-nums">
-                    {Object.entries(dev.metrics).map(([k, v]) => (
-                      <div key={k} className="flex justify-between">
-                        <span>{k}:</span>
-                        <strong className="text-foreground">{v}</strong>
-                      </div>
-                    ))}
+                  <div className="text-xs text-muted-foreground space-y-1 tabular-nums">
+                    {Object.entries(dev.metrics).map(([k, v]) => {
+                      const meta = METRIC_DISPLAY[k] ?? { label: k, unit: "" };
+                      return (
+                        <div key={k} className="flex justify-between gap-2">
+                          <span>{meta.label}:</span>
+                          <strong className="text-foreground font-mono">
+                            {v} {meta.unit}
+                          </strong>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               );

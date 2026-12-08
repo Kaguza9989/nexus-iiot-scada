@@ -4,8 +4,11 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log("⚙️ Đang khởi tạo dữ liệu mẫu NEXUS SCADA IIoT...");
+  console.log("⚙️ Đang khởi tạo dữ liệu mẫu NEXUS SCADA V2.0 (VSIP-02)...");
 
+  await prisma.energySnapshot.deleteMany();
+  await prisma.workOrder.deleteMany();
+  await prisma.batchOrder.deleteMany();
   await prisma.controlAuditLog.deleteMany();
   await prisma.alarmEvent.deleteMany();
   await prisma.telemetryReading.deleteMany();
@@ -49,7 +52,7 @@ async function main() {
     },
   });
 
-  // 2. 8 Thiết bị & Cảm biến Công nghiệp thuộc 2 Phân khu
+  // 2. 8 Thiết bị & Cảm biến Công nghiệp Nhà máy Thực phẩm & Đồ uống VSIP-02
   const deviceSpecs = [
     {
       deviceCode: "MTR-01",
@@ -126,7 +129,7 @@ async function main() {
       status: "RUNNING",
       deviceToken: "nxs_esp32_cold_2026",
       controlState: {},
-      metrics: { temperatureC: -18.4, humidityPct: 61.5 },
+      metrics: { temperatureC: -18.6, humidityPct: 61.5 },
     },
     {
       deviceCode: "ENV-WW",
@@ -161,7 +164,7 @@ async function main() {
     createdDevices[spec.deviceCode] = { id: dev.id, zone: dev.zone };
   }
 
-  // 3. 4 Luật Tự động hóa & Khóa Liên động (Automation Rules Engine)
+  // 3. 4 Luật Tự động hóa & Khóa Liên động
   await prisma.automationRule.createMany({
     data: [
       {
@@ -227,7 +230,7 @@ async function main() {
     ],
   });
 
-  // 4. Lịch sử Chuỗi Thời Gian (Time-Series Readings) trong 30 phút gần nhất
+  // 4. Lịch sử Chuỗi Thời Gian (TelemetryReading)
   const now = Date.now();
   const readingsBatch = [];
 
@@ -274,7 +277,7 @@ async function main() {
         deviceId: createdDevices["ENV-COLD"].id,
         zone: "ZONE_B",
         source: "SIMULATOR",
-        temperatureC: Number((-18.5 + wave * 0.4).toFixed(1)),
+        temperatureC: Number((-18.6 + wave * 0.35).toFixed(1)),
         humidityPct: Number((61.2 + wave * 1.5).toFixed(1)),
         recordedAt: ts,
       },
@@ -363,7 +366,140 @@ async function main() {
     ],
   });
 
-  console.log("✅ Seed hoàn tất: 3 Tài khoản OT/IT, 8 Thiết bị IIoT, 4 Luật Tự động hóa, 216 Điểm dữ liệu Time-series!");
+  // 6. V2.0 MES Batch Orders (Lịch sử mẻ sản xuất VSIP-02)
+  await prisma.batchOrder.createMany({
+    data: [
+      {
+        batchCode: "VSIP-2026-001",
+        recipeKey: "MILK_PASTEURIZATION_75C",
+        recipeName: "Thanh trùng Sữa tươi 75°C",
+        targetTempC: 75,
+        targetPressureBar: 4.8,
+        volumeLiters: 2500,
+        currentStageIndex: 3,
+        currentStageName: "Hoàn tất Mẻ Sản Xuất",
+        progressPct: 100,
+        status: "COMPLETED",
+        startedByEmail: engineer.email,
+        startedAt: new Date(now - 4 * 3600_000),
+        completedAt: new Date(now - 3.5 * 3600_000),
+      },
+      {
+        batchCode: "VSIP-2026-002",
+        recipeKey: "JUICE_UHT_121C",
+        recipeName: "Tiệt trùng UHT Nước trái cây 121°C",
+        targetTempC: 121,
+        targetPressureBar: 6.2,
+        volumeLiters: 3000,
+        currentStageIndex: 3,
+        currentStageName: "Hoàn tất Mẻ Sản Xuất",
+        progressPct: 100,
+        status: "COMPLETED",
+        startedByEmail: engineer.email,
+        startedAt: new Date(now - 2.5 * 3600_000),
+        completedAt: new Date(now - 2.0 * 3600_000),
+      },
+      {
+        batchCode: "VSIP-2026-003",
+        recipeKey: "AUTO_CIP_CLEANING",
+        recipeName: "Quy trình Rửa đường ống CIP tự động",
+        targetTempC: 68,
+        targetPressureBar: 5.1,
+        volumeLiters: 1800,
+        currentStageIndex: 3,
+        currentStageName: "Hoàn tất Mẻ Sản Xuất",
+        progressPct: 100,
+        status: "COMPLETED",
+        startedByEmail: director.email,
+        startedAt: new Date(now - 1.2 * 3600_000),
+        completedAt: new Date(now - 0.9 * 3600_000),
+      },
+    ],
+  });
+
+  // 7. V2.0 CMMS Work Orders (Phiếu Công tác Bảo trì)
+  await prisma.workOrder.createMany({
+    data: [
+      {
+        ticketCode: "WO-260101",
+        deviceCode: "MTR-01",
+        title: "Kiểm tra bôi trơn & cân chỉnh đồng trục Vòng bi SKF 6308",
+        rootCause: "Độ rung dự đoán đạt ngưỡng theo dõi 4.2 mm/s ở tải cao 48Hz.",
+        spareParts: "Mỡ chịu nhiệt Mobilith SHC 100, Vòng bi dự phòng SKF 6308",
+        priority: "HIGH",
+        status: "PENDING",
+        assigneeName: "KTV. Phạm Minh Tuấn",
+        createdByEmail: engineer.email,
+        source: "PREDICTIVE_AI",
+      },
+      {
+        ticketCode: "WO-260102",
+        deviceCode: "PMP-01",
+        title: "Bảo dưỡng phớt cơ khí Bơm Cao áp Thanh trùng",
+        rootCause: "Kiểm tra định kỳ sau 500 giờ vận hành bồn áp suất.",
+        spareParts: "Bộ phớt cơ khí Burgmann MG12-35",
+        priority: "MEDIUM",
+        status: "IN_PROGRESS",
+        assigneeName: "KTV. Nguyễn Văn Hải",
+        createdByEmail: engineer.email,
+        source: "MANUAL",
+      },
+      {
+        ticketCode: "WO-260103",
+        deviceCode: "ENV-COLD",
+        title: "Vệ sinh dàn ngưng Kho lạnh -18.6°C & kiểm tra đầu dò NH3",
+        rootCause: "Tối ưu hệ số Cos φ và công suất máy nén kho lạnh.",
+        spareParts: "Dung dịch tẩy rửa dàn lạnh, Lọc gas ẩm",
+        priority: "LOW",
+        status: "COMPLETED",
+        assigneeName: "KTV. Trần Thanh Bình",
+        createdByEmail: director.email,
+        source: "MANUAL",
+        completedAt: new Date(now - 5 * 3600_000),
+      },
+      {
+        ticketCode: "WO-260104",
+        deviceCode: "VLV-01",
+        title: "Hiệu chuẩn hành trình Van điện từ làm mát 0–100%",
+        rootCause: "Kiểm tra đáp ứng khóa liên động < 500ms đầu ca sáng.",
+        spareParts: "Gioăng PTFE DN50",
+        priority: "MEDIUM",
+        status: "COMPLETED",
+        assigneeName: "KTV. Phạm Minh Tuấn",
+        createdByEmail: engineer.email,
+        source: "MANUAL",
+        completedAt: new Date(now - 8 * 3600_000),
+      },
+    ],
+  });
+
+  // 8. V2.0 EMS Energy & Carbon History (24 điểm dữ liệu trong ca 8h)
+  const energyBatch = [];
+  let cumKwh = 382.0;
+  for (let i = 23; i >= 0; i--) {
+    const wave = Math.sin(i * 0.4);
+    const zoneAKw = Number((15.8 + wave * 2.1).toFixed(2));
+    const coldRoomKw = Number((18.5 + wave * 0.6).toFixed(2));
+    const zoneBKw = Number((5.1 + Math.abs(wave) * 0.5).toFixed(2));
+    const totalKw = Number((zoneAKw + coldRoomKw + zoneBKw).toFixed(2));
+    cumKwh = Number((cumKwh + totalKw * 0.04).toFixed(2));
+    const pf = Number((0.93 + wave * 0.02).toFixed(2));
+    energyBatch.push({
+      zoneAKw,
+      zoneBKw,
+      coldRoomKw,
+      totalKw,
+      cumulativeKwh: cumKwh,
+      powerFactor: pf,
+      tariffType: "NORMAL",
+      estimatedCostVnd: Math.round(cumKwh * 1833),
+      co2EmissionsKg: Number((cumKwh * 0.6766).toFixed(2)),
+      recordedAt: new Date(now - i * 180_000),
+    });
+  }
+  await prisma.energySnapshot.createMany({ data: energyBatch });
+
+  console.log("✅ Seed V2.0 hoàn tất: 3 Tài khoản, 8 Thiết bị VSIP-02, 4 Luật, 3 Mẻ MES, 4 Phiếu CMMS, 24 Điểm EMS & 216 Điểm Time-Series!");
 }
 
 main()

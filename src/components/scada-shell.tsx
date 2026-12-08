@@ -16,12 +16,22 @@ import {
   ShieldCheck,
   Volume2,
   VolumeX,
+  Zap,
+  FlaskConical,
+  Wrench,
+  BrainCircuit,
+  OctagonAlert,
+  RotateCcw,
+  CheckCircle2,
 } from "lucide-react";
 import type { SessionPayload } from "@/lib/auth";
 import { ROLE_LABELS } from "@/lib/utils";
 import { IndustrialAudio } from "@/lib/alarm-sound";
 import { ThemeToggle, useToast } from "@/components/providers";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { AiAdvisorDrawer } from "@/components/scada/ai-advisor-drawer";
 
 const NAV_ITEMS = [
   {
@@ -30,9 +40,24 @@ const NAV_ITEMS = [
     icon: Gauge,
   },
   {
+    href: "/mes",
+    label: "Mẻ Sản Xuất Tự Động (MES)",
+    icon: FlaskConical,
+  },
+  {
+    href: "/ems",
+    label: "Năng lượng & Carbon (EMS)",
+    icon: Zap,
+  },
+  {
     href: "/analytics",
     label: "Telemetry & Bảo trì Dự đoán",
     icon: Activity,
+  },
+  {
+    href: "/cmms",
+    label: "Phiếu Bảo Trì Thiết bị (CMMS)",
+    icon: Wrench,
   },
   {
     href: "/rules",
@@ -65,6 +90,16 @@ export function ScadaShell({
   const [soundOn, setSoundOn] = React.useState(true);
   const [clock, setClock] = React.useState("");
 
+  // Global Topbar E-STOP + AI Advisor state
+  const [advisorOpen, setAdvisorOpen] = React.useState(false);
+  const [eStopActive, setEStopActive] = React.useState(false);
+  const [eStopModalOpen, setEStopModalOpen] = React.useState(false);
+  const [eStopInput, setEStopInput] = React.useState("");
+  const [eStopBusy, setEStopBusy] = React.useState(false);
+
+  const canOperate =
+    session.role === "PLANT_DIRECTOR" || session.role === "CONTROL_ENGINEER";
+
   React.useEffect(() => {
     const updateClock = () => {
       setClock(
@@ -80,11 +115,67 @@ export function ScadaShell({
     return () => clearInterval(timer);
   }, []);
 
+  React.useEffect(() => {
+    const syncSnapshot = async () => {
+      try {
+        const res = await fetch("/api/telemetry/snapshot");
+        if (res.ok) {
+          const json = (await res.json()) as { snapshot?: { eStopActive?: boolean } };
+          if (json.snapshot?.eStopActive !== undefined) {
+            setEStopActive(json.snapshot.eStopActive);
+          }
+        }
+      } catch {
+        // ignore network hiccup
+      }
+    };
+    void syncSnapshot();
+    const id = setInterval(() => void syncSnapshot(), 4000);
+    return () => clearInterval(id);
+  }, []);
+
   function toggleSound() {
     const next = !soundOn;
     setSoundOn(next);
     IndustrialAudio.setEnabled(next);
     toast(next ? "Đã bật âm thanh còi cảnh báo OT" : "Đã tắt âm thanh cảnh báo", "info");
+  }
+
+  async function handleGlobalEStop(action: "TRIGGER" | "RESET") {
+    if (!canOperate) {
+      toast("Tài khoản VIEWER không có quyền kích hoạt E-STOP.", "warning");
+      return;
+    }
+    setEStopBusy(true);
+    try {
+      const res = await fetch("/api/control/estop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          confirmationCode: action === "TRIGGER" ? eStopInput : "RESET",
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        snapshot?: { eStopActive?: boolean };
+      };
+      if (!res.ok) {
+        toast(json.error || "Xác nhận E-STOP thất bại.", "warning");
+        return;
+      }
+      setEStopActive(Boolean(json.snapshot?.eStopActive));
+      setEStopModalOpen(false);
+      setEStopInput("");
+      if (action === "TRIGGER") {
+        IndustrialAudio.playAlarmBeep();
+        toast("ĐÃ KÍCH HOẠT E-STOP TOÀN NHÀ MÁY VSIP-02!", "warning");
+      } else {
+        toast("Đã Reset E-STOP thành công.", "success");
+      }
+    } finally {
+      setEStopBusy(false);
+    }
   }
 
   async function handleLogout() {
@@ -118,10 +209,10 @@ export function ScadaShell({
               <div className="flex items-center gap-1.5">
                 <span className="font-extrabold text-lg tracking-tight">NEXUS</span>
                 <Badge variant="default" className="text-[10px] px-1.5 py-0">
-                  SCADA
+                  V2.0
                 </Badge>
               </div>
-              <p className="text-[11px] text-muted-foreground">IIoT Control & ESG Platform</p>
+              <p className="text-[11px] text-muted-foreground">IIoT • MES • EMS • CMMS</p>
             </div>
           </Link>
           <button
@@ -153,7 +244,7 @@ export function ScadaShell({
         {/* Navigation */}
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           <p className="px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-            Phân hệ SCADA / IIoT
+            Phân hệ Enterprise IIoT
           </p>
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -213,7 +304,8 @@ export function ScadaShell({
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 border-b bg-card/80 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+        {/* Topbar with generous height & Global E-STOP + AI Advisor */}
+        <header className="min-h-[4.5rem] py-2.5 border-b bg-card/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -224,7 +316,7 @@ export function ScadaShell({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-extrabold">NEXUS SCADA IIoT</span>
+                <span className="text-sm font-extrabold">NEXUS SCADA V2.0</span>
                 <Badge
                   variant={session.role === "VIEWER" ? "warning" : "success"}
                   className="text-[10px]"
@@ -233,33 +325,118 @@ export function ScadaShell({
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground truncate">
-                {session.department} • Mã thẻ: {session.badgeCode}
+                {session.department} • Thẻ: {session.badgeCode}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setAdvisorOpen(true)}
+              className="border-indigo-500/40 bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 font-bold"
+            >
+              <BrainCircuit className="h-4 w-4" />
+              <span className="hidden md:inline">AI Chẩn đoán Sự cố</span>
+            </Button>
+
+            {eStopActive ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!canOperate || eStopBusy}
+                onClick={() => void handleGlobalEStop("RESET")}
+                className="border-emerald-500 text-emerald-500 font-bold"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Reset E-STOP
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={!canOperate || eStopBusy}
+                onClick={() => setEStopModalOpen(true)}
+                className="font-extrabold shadow-md shadow-rose-600/30"
+              >
+                <OctagonAlert className="h-4 w-4" />
+                <span className="hidden sm:inline">E-STOP (DỪNG KHẨN CẤP)</span>
+                <span className="sm:hidden">E-STOP</span>
+              </Button>
+            )}
+
             <button
               type="button"
               onClick={toggleSound}
               title={soundOn ? "Tắt còi cảnh báo" : "Bật còi cảnh báo"}
-              className="h-9 px-3 rounded-xl border bg-background hover:bg-accent flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+              className="h-8 px-2.5 rounded-lg border bg-background hover:bg-accent flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
             >
               {soundOn ? (
                 <Volume2 className="h-4 w-4 text-cyan-500" />
               ) : (
                 <VolumeX className="h-4 w-4 text-muted-foreground" />
               )}
-              <span className="hidden sm:inline">{soundOn ? "Còi OT: Bật" : "Còi OT: Tắt"}</span>
             </button>
             <ThemeToggle />
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1520px] w-full mx-auto">
+        {/* Generous top padding so h1 headings are never clipped by sticky Topbar */}
+        <main className="flex-1 pt-8 sm:pt-10 pb-10 px-4 sm:px-6 lg:px-8 max-w-[1520px] w-full mx-auto">
           {children}
         </main>
       </div>
+
+      <AiAdvisorDrawer
+        open={advisorOpen}
+        onClose={() => setAdvisorOpen(false)}
+        canOperate={canOperate}
+      />
+
+      {/* Global 2-Step E-STOP Modal */}
+      {eStopModalOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border-2 border-rose-500 bg-card p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3 text-rose-500">
+              <OctagonAlert className="h-8 w-8 shrink-0" />
+              <div>
+                <h3 className="text-lg font-extrabold">XÁC NHẬN DỪNG KHẨN CẤP 2 BƯỚC</h3>
+                <p className="text-xs text-muted-foreground">
+                  Lệnh E-STOP ngắt ngay toàn bộ Phân khu A tại Nhà máy VSIP-02 và mở Van xả áp 100%.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase text-muted-foreground">
+                Nhập chính xác mã <code className="text-rose-500 font-mono">ESTOP</code> để xác nhận:
+              </label>
+              <Input
+                value={eStopInput}
+                onChange={(e) => setEStopInput(e.target.value)}
+                placeholder="ESTOP"
+                className="font-mono uppercase font-bold"
+                autoFocus
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setEStopModalOpen(false)}>
+                Hủy bỏ
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={eStopBusy || eStopInput.trim().toUpperCase() !== "ESTOP"}
+                onClick={() => void handleGlobalEStop("TRIGGER")}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                KÍCH HOẠT E-STOP NGAY
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

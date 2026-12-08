@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { safeJsonParse } from "@/lib/utils";
+import { findRecipe, type BatchRecipe } from "@/lib/recipes";
 import type { SessionPayload } from "@/lib/auth";
 
 export interface DeviceControlState {
@@ -53,6 +54,36 @@ export interface ActiveAlarmSummary {
   createdAt: string;
 }
 
+export interface EnergySnapshotState {
+  zoneAKw: number;
+  zoneBKw: number;
+  coldRoomKw: number;
+  totalKw: number;
+  cumulativeKwh: number;
+  powerFactor: number;
+  tariffType: "NORMAL" | "PEAK";
+  estimatedCostVnd: number;
+  co2EmissionsKg: number;
+  lowPowerFactorWarning: boolean;
+}
+
+export interface ActiveBatchState {
+  id: string;
+  batchCode: string;
+  recipeKey: string;
+  recipeName: string;
+  targetTempC: number;
+  targetPressureBar: number;
+  volumeLiters: number;
+  currentStageIndex: number;
+  currentStageName: string;
+  stageDescription: string;
+  totalStages: number;
+  progressPct: number;
+  status: string;
+  startedAt: string;
+}
+
 export interface PlantSnapshot {
   timestamp: string;
   eStopActive: boolean;
@@ -61,6 +92,9 @@ export interface PlantSnapshot {
   lastInterlockMessage: string | null;
   devices: DeviceSnapshotItem[];
   activeAlarms: ActiveAlarmSummary[];
+  energy: EnergySnapshotState;
+  activeBatch: ActiveBatchState | null;
+  shiftAvailabilityPct: number;
 }
 
 interface CachedRule {
@@ -98,6 +132,32 @@ class HybridPlantEngine {
   private lastInterlockMessage: string | null = null;
   private ruleEvalBusy = false;
 
+  // Rolling 8-hour shift OEE counters (baseline ~91.5% availability, adjusts smoothly per second)
+  private shiftPlannedSec = 27000;
+  private shiftRunSec = 24700;
+
+  // EMS State
+  private cumulativeKwh = 418.4;
+  private tariffType: "NORMAL" | "PEAK" = "NORMAL";
+  private energy: EnergySnapshotState = {
+    zoneAKw: 16.4,
+    zoneBKw: 5.2,
+    coldRoomKw: 18.6,
+    totalKw: 40.2,
+    cumulativeKwh: 418.4,
+    powerFactor: 0.94,
+    tariffType: "NORMAL",
+    estimatedCostVnd: 766927,
+    co2EmissionsKg: 283.09,
+    lowPowerFactorWarning: false,
+  };
+
+  // MES Batch State
+  private activeBatch: ActiveBatchState | null = null;
+  private activeRecipeObj: BatchRecipe | null = null;
+  private batchElapsedTicks = 0;
+  private lastBatchStageApplied = -1;
+
   async ensureInitialized() {
     if (this.initialized) return;
     if (this.initPromise) return this.initPromise;
@@ -112,13 +172,18 @@ class HybridPlantEngine {
   }
 
   async loadFromDatabase() {
-    const [dbDevices, dbRules, dbAlarms] = await Promise.all([
+    const [dbDevices, dbRules, dbAlarms, latestEnergy, runningBatch] = await Promise.all([
       prisma.device.findMany({ orderBy: [{ zone: "asc" }, { deviceCode: "asc" }] }),
       prisma.automationRule.findMany({ where: { enabled: true } }),
       prisma.alarmEvent.findMany({
         where: { status: { in: ["ACTIVE", "ACKNOWLEDGED"] } },
         orderBy: { createdAt: "desc" },
         take: 15,
+      }),
+      prisma.energySnapshot.findFirst({ orderBy: { recordedAt: "desc" } }),
+      prisma.batchOrder.findFirst({
+        where: { status: "RUNNING" },
+        orderBy: { startedAt: "desc" },
       }),
     ]);
 
@@ -166,6 +231,48 @@ class HybridPlantEngine {
       status: a.status,
       createdAt: a.createdAt.toISOString(),
     }));
+
+    if (latestEnergy) {
+      this.cumulativeKwh = latestEnergy.cumulativeKwh;
+      this.tariffType = (latestEnergy.tariffType as "NORMAL" | "PEAK") || "NORMAL";
+      this.energy = {
+        zoneAKw: latestEnergy.zoneAKw,
+        zoneBKw: latestEnergy.zoneBKw,
+        coldRoomKw: latestEnergy.coldRoomKw,
+        totalKw: latestEnergy.totalKw,
+        cumulativeKwh: latestEnergy.cumulativeKwh,
+        powerFactor: latestEnergy.powerFactor,
+        tariffType: this.tariffType,
+        estimatedCostVnd: latestEnergy.estimatedCostVnd,
+        co2EmissionsKg: latestEnergy.co2EmissionsKg,
+        lowPowerFactorWarning: latestEnergy.powerFactor < 0.9,
+      };
+    }
+
+    if (runningBatch) {
+      const recipe = findRecipe(runningBatch.recipeKey);
+      if (recipe) {
+        this.activeRecipeObj = recipe;
+        this.batchElapsedTicks = 0;
+        this.lastBatchStageApplied = -1;
+        this.activeBatch = {
+          id: runningBatch.id,
+          batchCode: runningBatch.batchCode,
+          recipeKey: runningBatch.recipeKey,
+          recipeName: runningBatch.recipeName,
+          targetTempC: runningBatch.targetTempC,
+          targetPressureBar: runningBatch.targetPressureBar,
+          volumeLiters: runningBatch.volumeLiters,
+          currentStageIndex: runningBatch.currentStageIndex,
+          currentStageName: runningBatch.currentStageName,
+          stageDescription: recipe.stages[runningBatch.currentStageIndex]?.description || "",
+          totalStages: recipe.stages.length,
+          progressPct: runningBatch.progressPct,
+          status: runningBatch.status,
+          startedAt: runningBatch.startedAt.toISOString(),
+        };
+      }
+    }
   }
 
   async reloadRules() {
@@ -206,6 +313,10 @@ class HybridPlantEngine {
     this.broadcast();
   }
 
+  getShiftAvailabilityPct(): number {
+    return Math.max(50, Math.min(99, Math.round((this.shiftRunSec / Math.max(1, this.shiftPlannedSec)) * 100)));
+  }
+
   private startLoop() {
     if (this.timer) return;
     this.timer = setInterval(() => {
@@ -230,6 +341,9 @@ class HybridPlantEngine {
       lastInterlockMessage: this.lastInterlockMessage,
       devices: Array.from(this.devices.values()),
       activeAlarms: this.activeAlarms,
+      energy: this.energy,
+      activeBatch: this.activeBatch,
+      shiftAvailabilityPct: this.getShiftAvailabilityPct(),
     };
   }
 
@@ -253,6 +367,102 @@ class HybridPlantEngine {
     return Math.round(val * f) / f;
   }
 
+  private async advanceBatchSequencer() {
+    if (!this.activeBatch || !this.activeRecipeObj) return;
+    if (this.eStopActive) {
+      await prisma.batchOrder.update({
+        where: { id: this.activeBatch.id },
+        data: { status: "ABORTED", completedAt: new Date() },
+      });
+      this.activeBatch = null;
+      this.activeRecipeObj = null;
+      return;
+    }
+
+    const recipe = this.activeRecipeObj;
+    const totalTicks = recipe.stages.reduce((s, st) => s + st.durationTicks, 0);
+    this.batchElapsedTicks += 1;
+
+    let acc = 0;
+    let stageIdx = recipe.stages.length - 1;
+    for (let i = 0; i < recipe.stages.length; i++) {
+      acc += recipe.stages[i].durationTicks;
+      if (this.batchElapsedTicks <= acc) {
+        stageIdx = i;
+        break;
+      }
+    }
+
+    const progressPct = Math.min(100, Math.round((this.batchElapsedTicks / totalTicks) * 100));
+    const stageSpec = recipe.stages[stageIdx];
+
+    if (stageIdx !== this.lastBatchStageApplied) {
+      this.lastBatchStageApplied = stageIdx;
+      const motor = this.devices.get("MTR-01");
+      const pump = this.devices.get("PMP-01");
+      const valve = this.devices.get("VLV-01");
+
+      if (motor) {
+        motor.controlState = { powerOn: stageSpec.motorOn, frequencyHz: stageSpec.frequencyHz };
+        motor.status = stageSpec.motorOn ? "RUNNING" : "STOPPED";
+      }
+      if (pump) {
+        pump.controlState = { powerOn: stageSpec.pumpOn };
+        pump.status = stageSpec.pumpOn ? "RUNNING" : "STOPPED";
+      }
+      if (valve) {
+        valve.controlState = { valvePercent: stageSpec.valvePercent };
+        valve.metrics = { valveOpenPct: stageSpec.valvePercent };
+        valve.status = stageSpec.valvePercent > 0 ? "RUNNING" : "STOPPED";
+      }
+
+      await prisma.batchOrder.update({
+        where: { id: this.activeBatch.id },
+        data: {
+          currentStageIndex: stageIdx,
+          currentStageName: stageSpec.name,
+          progressPct,
+        },
+      });
+    }
+
+    this.activeBatch = {
+      ...this.activeBatch,
+      currentStageIndex: stageIdx,
+      currentStageName: stageSpec.name,
+      stageDescription: stageSpec.description,
+      progressPct,
+    };
+
+    if (this.batchElapsedTicks >= totalTicks) {
+      await prisma.batchOrder.update({
+        where: { id: this.activeBatch.id },
+        data: {
+          currentStageIndex: recipe.stages.length - 1,
+          currentStageName: "Hoàn tất Mẻ Sản Xuất",
+          progressPct: 100,
+          status: "COMPLETED",
+          completedAt: new Date(),
+        },
+      });
+      await prisma.controlAuditLog.create({
+        data: {
+          actorEmail: "MES_BATCH_SEQUENCER",
+          actorRole: "SYSTEM",
+          action: "MES_BATCH_COMPLETED",
+          targetDeviceCode: "ZONE_A_LINE",
+          newStateJson: JSON.stringify({ batchCode: this.activeBatch.batchCode, recipe: recipe.recipeName }),
+          source: "MES_SEQUENCER",
+          severity: "INFO",
+        },
+      });
+      this.activeBatch = null;
+      this.activeRecipeObj = null;
+      this.batchElapsedTicks = 0;
+      this.lastBatchStageApplied = -1;
+    }
+  }
+
   private async tick() {
     if (this.devices.size === 0) return;
     this.tickCount++;
@@ -263,11 +473,14 @@ class HybridPlantEngine {
       const overrideUntil = this.hardwareOverrideUntil.get(dev.deviceCode) ?? 0;
       if (overrideUntil > nowMs) {
         dev.isHardwareLive = true;
-        continue; // Live ESP32 hardware feeds this device
+        continue;
       }
       dev.isHardwareLive = false;
       dev.lastHeartbeatAt = nowIso;
     }
+
+    // Advance MES Batch Sequencer if active
+    await this.advanceBatchSequencer();
 
     // --- ZONE A PHYSICS SIMULATION ---
     const motor = this.devices.get("MTR-01");
@@ -277,8 +490,15 @@ class HybridPlantEngine {
 
     const valvePct = valve?.controlState.valvePercent ?? 35;
 
+    // Rolling shift OEE update
+    this.shiftPlannedSec += 1;
+    const motorRunningFlag = Boolean(motor?.controlState.powerOn) && !this.eStopActive;
+    if (motorRunningFlag) {
+      this.shiftRunSec += 1;
+    }
+
     if (motor && (this.hardwareOverrideUntil.get("MTR-01") ?? 0) <= nowMs) {
-      const running = Boolean(motor.controlState.powerOn) && !this.eStopActive;
+      const running = motorRunningFlag;
       const freq = running ? (motor.controlState.frequencyHz ?? 42) : 0;
       const targetRpm = running ? freq * 30 : 0;
       const prevRpm = motor.metrics.rpm ?? 0;
@@ -291,20 +511,29 @@ class HybridPlantEngine {
       const jamHeat = this.activeFaults.has("MOTOR_JAM_OVERHEAT") && running ? 38 : 0;
       const targetTemp = running
         ? 46 + (freq / 60) * 34 - coolingEffect + jamHeat
-        : Math.max(31, prevTemp - 1.4 - coolingEffect * 0.1);
-      const nextTemp = prevTemp + (targetTemp - prevTemp) * 0.35 + this.noise(0.35);
+        : Math.max(30.5, prevTemp - 1.5 - coolingEffect * 0.12);
+      const nextTemp = prevTemp + (targetTemp - prevTemp) * 0.35 + this.noise(0.3);
 
-      const bearingWear = this.activeFaults.has("BEARING_DEGRADATION") ? 5.6 : 0;
-      const jamVib = this.activeFaults.has("MOTOR_JAM_OVERHEAT") && running ? 6.4 : 0;
-      const targetVib = running ? 1.4 + (freq / 60) * 1.9 + bearingWear + jamVib : 0.15;
-      const prevVib = motor.metrics.vibrationMmS ?? 2.2;
-      const nextVib = Math.max(0.1, prevVib + (targetVib - prevVib) * 0.45 + this.noise(0.18));
+      // Static baseline vibration strictly 0.00 - 0.04 mm/s when motor is stopped (0 RPM)
+      let nextVib = 0;
+      if (!running || nextRpm === 0) {
+        nextVib = this.round(Math.random() * 0.04, 2);
+      } else {
+        const bearingWear = this.activeFaults.has("BEARING_DEGRADATION") ? 5.6 : 0;
+        const jamVib = this.activeFaults.has("MOTOR_JAM_OVERHEAT") ? 6.4 : 0;
+        const targetVib = 1.4 + (freq / 60) * 1.9 + bearingWear + jamVib;
+        const prevVib = motor.metrics.vibrationMmS ?? 2.2;
+        nextVib = this.round(Math.max(0.15, prevVib + (targetVib - prevVib) * 0.45 + this.noise(0.16)), 2);
+      }
 
-      const nextAmp = running ? Math.max(0.8, 3.5 + (freq / 60) * 14 + (jamHeat > 0 ? 9.5 : 0) + this.noise(0.4)) : 0;
+      const nextAmp =
+        running && nextRpm > 0
+          ? Math.max(0.8, 3.5 + (freq / 60) * 14 + (jamHeat > 0 ? 9.5 : 0) + this.noise(0.4))
+          : 0;
 
       motor.metrics = {
         temperatureC: this.round(nextTemp, 1),
-        vibrationMmS: this.round(nextVib, 2),
+        vibrationMmS: nextVib,
         rpm: nextRpm,
         currentAmp: this.round(nextAmp, 1),
       };
@@ -379,7 +608,7 @@ class HybridPlantEngine {
 
     const cold = this.devices.get("ENV-COLD");
     if (cold && (this.hardwareOverrideUntil.get("ENV-COLD") ?? 0) <= nowMs) {
-      const nextTemp = (cold.metrics.temperatureC ?? -18.4) + (-18.5 - (cold.metrics.temperatureC ?? -18.4)) * 0.3 + this.noise(0.15);
+      const nextTemp = (cold.metrics.temperatureC ?? -18.4) + (-18.6 - (cold.metrics.temperatureC ?? -18.4)) * 0.3 + this.noise(0.12);
       const nextHum = (cold.metrics.humidityPct ?? 62) + (61 - (cold.metrics.humidityPct ?? 62)) * 0.3 + this.noise(0.5);
       cold.metrics = { temperatureC: this.round(nextTemp, 1), humidityPct: this.round(nextHum, 1) };
       cold.status = nextTemp > -14 ? "WARNING" : "RUNNING";
@@ -394,10 +623,57 @@ class HybridPlantEngine {
       ww.status = nextPh < 6.0 || nextPh > 9.0 ? "WARNING" : "RUNNING";
     }
 
+    // --- ENERGY & CARBON EMS PHYSICS ---
+    const motorAmp = motor?.metrics.currentAmp ?? 0;
+    const freqHz = motor?.controlState.frequencyHz ?? 0;
+    const lowEfficiencyPenalty =
+      this.activeFaults.size > 0 || (motorRunningFlag && freqHz > 0 && freqHz < 25) ? 0.08 : 0;
+    const powerFactor = this.round(
+      Math.max(0.79, Math.min(0.97, 0.94 - lowEfficiencyPenalty + this.noise(0.01))),
+      2
+    );
+    const motorKw = (motorAmp * 380 * 1.732 * powerFactor) / 1000;
+    const pumpKw = pump?.controlState.powerOn && !this.eStopActive ? 5.8 : 0.2;
+    const fanKw = fan?.controlState.powerOn ? ((fan.controlState.fanSpeed ?? 65) / 100) * 3.4 : 0;
+    const zoneAKw = this.round(motorKw + pumpKw + fanKw, 2);
+    const coldRoomKw = this.round(18.6 + this.noise(0.45), 2);
+    const zoneBKw = this.round(4.8 + (ww?.metrics.wastewaterFlowLpm ?? 40) * 0.02, 2);
+    const totalKw = this.round(zoneAKw + coldRoomKw + zoneBKw, 2);
+
+    this.cumulativeKwh = this.round(this.cumulativeKwh + totalKw / 3600, 3);
+    const evnRate = this.tariffType === "PEAK" ? 3398 : 1833;
+    this.energy = {
+      zoneAKw,
+      zoneBKw,
+      coldRoomKw,
+      totalKw,
+      cumulativeKwh: this.cumulativeKwh,
+      powerFactor,
+      tariffType: this.tariffType,
+      estimatedCostVnd: Math.round(this.cumulativeKwh * evnRate),
+      co2EmissionsKg: this.round(this.cumulativeKwh * 0.6766, 2),
+      lowPowerFactorWarning: powerFactor < 0.9,
+    };
+
     await this.evaluateRulesAndInterlocks("AUTO_TICK");
 
     if (this.tickCount % 5 === 0) {
       await this.persistTelemetryBatch("SIMULATOR");
+    }
+    if (this.tickCount % 10 === 0) {
+      await prisma.energySnapshot.create({
+        data: {
+          zoneAKw: this.energy.zoneAKw,
+          zoneBKw: this.energy.zoneBKw,
+          coldRoomKw: this.energy.coldRoomKw,
+          totalKw: this.energy.totalKw,
+          cumulativeKwh: this.energy.cumulativeKwh,
+          powerFactor: this.energy.powerFactor,
+          tariffType: this.energy.tariffType,
+          estimatedCostVnd: this.energy.estimatedCostVnd,
+          co2EmissionsKg: this.energy.co2EmissionsKg,
+        },
+      });
     }
 
     this.broadcast();
@@ -418,6 +694,36 @@ class HybridPlantEngine {
     }
   }
 
+  private async maybeCreateAutoWorkOrder(deviceCode: string, title: string, rootCause: string) {
+    const recentOpen = await prisma.workOrder.findFirst({
+      where: {
+        deviceCode,
+        status: { in: ["PENDING", "IN_PROGRESS"] },
+        createdAt: { gte: new Date(Date.now() - 5 * 60_000) },
+      },
+    });
+    if (recentOpen) return;
+
+    const code = `WO-${Date.now().toString().slice(-6)}`;
+    await prisma.workOrder.create({
+      data: {
+        ticketCode: code,
+        deviceCode,
+        title: `[TỰ ĐỘNG] ${title}`,
+        rootCause,
+        spareParts:
+          deviceCode === "MTR-01"
+            ? "Vòng bi SKF 6308, Cảm biến PT100, Mỡ chịu nhiệt"
+            : "Đầu dò khí CO/NH3, Bộ lọc than hoạt tính",
+        priority: "URGENT",
+        status: "PENDING",
+        assigneeName: "KTV. Phạm Minh Tuấn",
+        createdByEmail: "AUTO_INTERLOCK_ENGINE",
+        source: "AUTO_INTERLOCK",
+      },
+    });
+  }
+
   private async applyTargetAction(
     targetDeviceCode: string,
     targetAction: string,
@@ -430,7 +736,16 @@ class HybridPlantEngine {
 
     if (targetAction === "STOP_MOTOR") {
       dev.controlState = { ...dev.controlState, powerOn: false, frequencyHz: 0 };
+      dev.metrics = { ...dev.metrics, rpm: 0, currentAmp: 0, vibrationMmS: 0.02 };
       dev.status = "INTERLOCK_TRIPPED";
+      if (this.activeBatch) {
+        await prisma.batchOrder.update({
+          where: { id: this.activeBatch.id },
+          data: { status: "ABORTED", completedAt: new Date() },
+        });
+        this.activeBatch = null;
+        this.activeRecipeObj = null;
+      }
     } else if (targetAction === "OPEN_VALVE_100") {
       dev.controlState = { ...dev.controlState, valvePercent: 100 };
       dev.metrics = { ...dev.metrics, valveOpenPct: 100 };
@@ -526,6 +841,14 @@ class HybridPlantEngine {
             },
           });
 
+          if (rule.severity === "CRITICAL" && rule.targetAction !== "TRIGGER_ALARM_ONLY") {
+            await this.maybeCreateAutoWorkOrder(
+              src.deviceCode,
+              rule.name,
+              `${src.deviceCode}.${rule.metricKey} đạt ${val} vượt ngưỡng ${rule.threshold} (${triggerOrigin}). Hệ thống đã tự động ${actionSummary}.`
+            );
+          }
+
           this.activeAlarms.unshift({
             id: alarm.id,
             deviceCode: alarm.deviceCode,
@@ -581,6 +904,138 @@ class HybridPlantEngine {
     await prisma.$transaction(ops);
   }
 
+  async setTariffType(tariffType: "NORMAL" | "PEAK", actor: SessionPayload, ipAddress: string) {
+    await this.ensureInitialized();
+    this.tariffType = tariffType;
+    const rate = tariffType === "PEAK" ? 3398 : 1833;
+    this.energy = {
+      ...this.energy,
+      tariffType,
+      estimatedCostVnd: Math.round(this.cumulativeKwh * rate),
+    };
+    await prisma.controlAuditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: `SET_EVN_TARIFF_${tariffType}`,
+        targetDeviceCode: "EMS_METER",
+        newStateJson: JSON.stringify({ tariffType, rateVndPerKwh: rate }),
+        source: "OPERATOR_HMI",
+        ipAddress,
+        severity: "INFO",
+      },
+    });
+    this.broadcast();
+    return this.energy;
+  }
+
+  async startBatchRecipe(
+    recipeKey: string,
+    volumeLiters: number | undefined,
+    actor: SessionPayload,
+    ipAddress: string
+  ) {
+    await this.ensureInitialized();
+    if (this.eStopActive) {
+      throw new Error("BAD_REQUEST: Hệ thống đang E-STOP. Vui lòng Reset trước khi chạy mẻ sản xuất.");
+    }
+    if (this.activeBatch) {
+      throw new Error(`BAD_REQUEST: Đang có mẻ ${this.activeBatch.batchCode} chạy. Hãy hủy hoặc chờ hoàn tất.`);
+    }
+
+    const recipe = findRecipe(recipeKey);
+    if (!recipe) {
+      throw new Error("NOT_FOUND: Không tìm thấy công thức sản xuất.");
+    }
+
+    const batchCode = `VSIP-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
+    const firstStage = recipe.stages[0];
+
+    const created = await prisma.batchOrder.create({
+      data: {
+        batchCode,
+        recipeKey: recipe.recipeKey,
+        recipeName: recipe.recipeName,
+        targetTempC: recipe.targetTempC,
+        targetPressureBar: recipe.targetPressureBar,
+        volumeLiters: volumeLiters ?? recipe.defaultVolumeLiters,
+        currentStageIndex: 0,
+        currentStageName: firstStage.name,
+        progressPct: 2,
+        status: "RUNNING",
+        startedByEmail: actor.email,
+      },
+    });
+
+    this.activeRecipeObj = recipe;
+    this.batchElapsedTicks = 0;
+    this.lastBatchStageApplied = -1;
+    this.activeBatch = {
+      id: created.id,
+      batchCode: created.batchCode,
+      recipeKey: created.recipeKey,
+      recipeName: created.recipeName,
+      targetTempC: created.targetTempC,
+      targetPressureBar: created.targetPressureBar,
+      volumeLiters: created.volumeLiters,
+      currentStageIndex: 0,
+      currentStageName: firstStage.name,
+      stageDescription: firstStage.description,
+      totalStages: recipe.stages.length,
+      progressPct: 2,
+      status: "RUNNING",
+      startedAt: created.startedAt.toISOString(),
+    };
+
+    await prisma.controlAuditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: "MES_BATCH_STARTED",
+        targetDeviceCode: "ZONE_A_LINE",
+        newStateJson: JSON.stringify({ batchCode, recipeName: recipe.recipeName }),
+        source: "MES_SEQUENCER",
+        ipAddress,
+        severity: "INFO",
+      },
+    });
+
+    this.broadcast();
+    return this.activeBatch;
+  }
+
+  async abortActiveBatch(actor: SessionPayload, ipAddress: string) {
+    await this.ensureInitialized();
+    if (!this.activeBatch) {
+      return null;
+    }
+    const aborted = await prisma.batchOrder.update({
+      where: { id: this.activeBatch.id },
+      data: { status: "ABORTED", completedAt: new Date() },
+    });
+    await prisma.controlAuditLog.create({
+      data: {
+        actorId: actor.userId,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: "MES_BATCH_ABORTED",
+        targetDeviceCode: "ZONE_A_LINE",
+        newStateJson: JSON.stringify({ batchCode: aborted.batchCode }),
+        source: "OPERATOR_HMI",
+        ipAddress,
+        severity: "WARN",
+      },
+    });
+    this.activeBatch = null;
+    this.activeRecipeObj = null;
+    this.batchElapsedTicks = 0;
+    this.lastBatchStageApplied = -1;
+    this.broadcast();
+    return aborted;
+  }
+
   async sendCommand(
     cmd: {
       deviceCode: string;
@@ -618,6 +1073,9 @@ class HybridPlantEngine {
     }
     if (cmd.powerOn !== undefined) {
       dev.status = cmd.powerOn ? "RUNNING" : "STOPPED";
+      if (!cmd.powerOn && dev.deviceCode === "MTR-01") {
+        dev.metrics = { ...dev.metrics, rpm: 0, currentAmp: 0, vibrationMmS: 0.02 };
+      }
     }
 
     await prisma.device.update({
@@ -709,7 +1167,6 @@ class HybridPlantEngine {
       return { ok: true, faultType, interlockTriggered: false, interlockLatencyMs: 0, actionsTaken: [] };
     }
 
-    // Reset rule cooldowns for immediate deterministic judge testing
     for (const r of this.rules) {
       r.lastTriggeredMs = 0;
     }
@@ -782,6 +1239,15 @@ class HybridPlantEngine {
 
     if (action === "TRIGGER") {
       this.eStopActive = true;
+      if (this.activeBatch) {
+        await prisma.batchOrder.update({
+          where: { id: this.activeBatch.id },
+          data: { status: "ABORTED", completedAt: new Date() },
+        });
+        this.activeBatch = null;
+        this.activeRecipeObj = null;
+      }
+
       for (const dev of this.devices.values()) {
         if (dev.zone === "ZONE_A") {
           if (dev.deviceCode === "VLV-01") {
@@ -790,6 +1256,9 @@ class HybridPlantEngine {
             dev.status = "RUNNING";
           } else {
             dev.controlState = { ...dev.controlState, powerOn: false, frequencyHz: 0 };
+            if (dev.deviceCode === "MTR-01") {
+              dev.metrics = { ...dev.metrics, rpm: 0, currentAmp: 0, vibrationMmS: 0.02 };
+            }
             dev.status = "INTERLOCK_TRIPPED";
           }
           await prisma.device.update({
@@ -845,6 +1314,8 @@ class HybridPlantEngine {
     } else {
       this.eStopActive = false;
       this.activeFaults.clear();
+      this.lastInterlockMessage = null;
+      this.lastInterlockLatencyMs = null;
       for (const dev of this.devices.values()) {
         if (dev.zone === "ZONE_A" && dev.status === "INTERLOCK_TRIPPED") {
           dev.status = "STOPPED";

@@ -80,3 +80,31 @@ export const edgeIngestSchema = z.object({
   phLevel: z.number().min(0).max(14).optional(),
   wastewaterFlowLpm: z.number().min(0).max(5000).optional(),
 });
+
+export const startBatchSchema = z.object({
+  recipeKey: z.enum([
+    "MILK_PASTEURIZATION_75C",
+    "JUICE_UHT_121C",
+    "AUTO_CIP_CLEANING",
+  ]),
+  volumeLiters: z.number().int().min(500).max(10000).optional(),
+});
+
+export const createWorkOrderSchema = z.object({
+  deviceCode: z.string().min(2).max(30),
+  title: z.string().min(4, "Tiêu đề phiếu tối thiểu 4 ký tự").max(160),
+  rootCause: z.string().min(4, "Mô tả nguyên nhân tối thiểu 4 ký tự").max(500),
+  spareParts: z.string().max(200).default("Kiểm tra & cân chỉnh cơ điện"),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("HIGH"),
+  assigneeName: z.string().min(2).max(100).default("KTV. Phạm Minh Tuấn"),
+  source: z.enum(["MANUAL", "AUTO_INTERLOCK", "PREDICTIVE_AI"]).default("MANUAL"),
+});
+
+export const updateWorkOrderSchema = z.object({
+  status: z.enum(["PENDING", "IN_PROGRESS", "COMPLETED"]),
+  spareParts: z.string().max(200).optional(),
+});
+
+export const setTariffSchema = z.object({
+  tariffType: z.enum(["NORMAL", "PEAK"]),
+});

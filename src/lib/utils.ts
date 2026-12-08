@@ -31,6 +31,23 @@ export const METRIC_LABELS: Record<string, string> = {
   phLevel: "Độ pH nước thải",
 };
 
+export const METRIC_DISPLAY: Record<string, { label: string; unit: string }> = {
+  temperatureC: { label: "Nhiệt độ", unit: "°C" },
+  vibrationMmS: { label: "Độ rung", unit: "mm/s" },
+  rpm: { label: "Tốc độ quay", unit: "RPM" },
+  currentAmp: { label: "Dòng điện", unit: "A" },
+  pressureBar: { label: "Áp suất", unit: "Bar" },
+  flowRateLpm: { label: "Lưu lượng bơm", unit: "L/phút" },
+  tankLevelPct: { label: "Mực bồn", unit: "%" },
+  valveOpenPct: { label: "Độ mở van", unit: "%" },
+  pm25UgM3: { label: "Bụi mịn PM2.5", unit: "µg/m³" },
+  coPpm: { label: "Khí CO", unit: "ppm" },
+  nh3Ppm: { label: "Khí NH3", unit: "ppm" },
+  humidityPct: { label: "Độ ẩm", unit: "%" },
+  phLevel: { label: "Độ pH", unit: "pH" },
+  wastewaterFlowLpm: { label: "Lưu lượng xả", unit: "L/phút" },
+};
+
 export const ACTION_LABELS: Record<string, string> = {
   OPEN_VALVE_100: "Mở Van làm mát 100%",
   STOP_MOTOR: "Ngắt rơ-le Động cơ khẩn cấp",
@@ -40,13 +57,17 @@ export const ACTION_LABELS: Record<string, string> = {
 };
 
 export const QCVN_THRESHOLDS = {
-  pm25Max: 50, // QCVN 05:2023/BTNMT
-  coMax: 30, // QCVN 05:2023/BTNMT
-  nh3Max: 25, // QCVN 06:2009/BTNMT
-  phMin: 6.0, // QCVN 40:2011/BTNMT Cột A
+  pm25Max: 50,
+  coMax: 30,
+  nh3Max: 25,
+  phMin: 6.0,
   phMax: 9.0,
   motorTempWarn: 85,
   motorTempTrip: 95,
   motorVibWarn: 4.5,
   motorVibTrip: 7.1,
 };
+
+export function formatVnd(amount: number): string {
+  return new Intl.NumberFormat("vi-VN").format(Math.round(amount)) + " đ";
+}

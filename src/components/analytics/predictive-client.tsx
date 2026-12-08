@@ -11,10 +11,11 @@ import {
   CartesianGrid,
   Legend,
 } from "recharts";
-import { Activity, Gauge, ShieldCheck, AlertTriangle, Wrench, RefreshCw } from "lucide-react";
+import { Activity, Gauge, ShieldCheck, AlertTriangle, Wrench, RefreshCw, Plus } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/providers";
 
 interface PredictivePayload {
   timeSeries: Array<{
@@ -48,8 +49,36 @@ interface PredictivePayload {
 }
 
 export function PredictiveAnalyticsClient({ initialData }: { initialData: PredictivePayload }) {
+  const { toast } = useToast();
   const [data, setData] = React.useState(initialData);
   const [refreshing, setRefreshing] = React.useState(false);
+  const [creatingWo, setCreatingWo] = React.useState(false);
+
+  async function handleCreateBearingWorkOrder() {
+    setCreatingWo(true);
+    try {
+      const res = await fetch("/api/cmms/work-orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceCode: "MTR-01",
+          title: "Bảo trì dự đoán vòng bi MTR-01 theo phân tích ISO 10816",
+          rootCause: `Sức khỏe vòng bi ${data.predictive.bearingHealthPct}%, độ rung ${data.predictive.latestVib} mm/s (Z-Score ${data.predictive.zScoreVib}σ).`,
+          spareParts: "Vòng bi SKF 6308, Mỡ chịu nhiệt Mobilith SHC 100",
+          priority: data.predictive.bearingHealthPct < 60 ? "URGENT" : "HIGH",
+          source: "PREDICTIVE_AI",
+        }),
+      });
+      if (res.ok) {
+        toast("Đã tạo Phiếu Bảo Trì CMMS cho vòng bi MTR-01!", "success");
+      } else {
+        const json = (await res.json()) as { error?: string };
+        toast(json.error || "Không thể tạo phiếu CMMS.", "warning");
+      }
+    } finally {
+      setCreatingWo(false);
+    }
+  }
 
   const reload = React.useCallback(async () => {
     setRefreshing(true);
@@ -100,9 +129,20 @@ export function PredictiveAnalyticsClient({ initialData }: { initialData: Predic
                 <Wrench className="h-5 w-5 text-primary" />
                 Chẩn đoán Vòng bi &amp; Bảo trì Dự đoán (MTR-01)
               </CardTitle>
-              <Badge variant={isDanger ? "destructive" : "success"}>
-                {predictive.isoZone}
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Badge variant={isDanger ? "destructive" : "success"}>
+                  {predictive.isoZone}
+                </Badge>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={creatingWo}
+                  onClick={() => void handleCreateBearingWorkOrder()}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Tạo Phiếu CMMS
+                </Button>
+              </div>
             </div>
             <CardDescription>{predictive.predictiveSummary}</CardDescription>
           </CardHeader>

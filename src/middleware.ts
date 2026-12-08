@@ -46,10 +46,14 @@ export async function middleware(request: NextRequest) {
     return withSecurityHeaders(NextResponse.redirect(loginUrl));
   }
 
-  // OT Control RBAC Guard: VIEWER cannot invoke control or rule mutation APIs
+  // OT Control RBAC Guard: VIEWER cannot mutate OT control, rules, alarms, MES, EMS tariff, or CMMS
   const isControlMutation =
     pathname.startsWith("/api/control/") ||
-    ((pathname.startsWith("/api/rules") || pathname.startsWith("/api/alarms")) &&
+    ((pathname.startsWith("/api/rules") ||
+      pathname.startsWith("/api/alarms") ||
+      pathname.startsWith("/api/mes") ||
+      pathname.startsWith("/api/cmms") ||
+      pathname.startsWith("/api/ems")) &&
       request.method !== "GET");
 
   if (isControlMutation && session.role === "VIEWER") {
@@ -57,7 +61,7 @@ export async function middleware(request: NextRequest) {
       NextResponse.json(
         {
           error:
-            "Từ chối truy cập OT: Tài khoản VIEWER chỉ được phép giám sát, không được phép gửi lệnh điều khiển xuống thiết bị.",
+            "Từ chối truy cập OT: Tài khoản VIEWER chỉ được phép giám sát, không được phép gửi lệnh điều khiển xuống thiết bị hoặc tạo lệnh sản xuất/bảo trì.",
         },
         { status: 403 }
       )

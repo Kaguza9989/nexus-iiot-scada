@@ -13,7 +13,7 @@ model User {
   passwordHash String
   fullName     String
   role         String   @default("VIEWER") // PLANT_DIRECTOR | CONTROL_ENGINEER | VIEWER
-  department   String   @default("Vận hành Nhà máy")
+  department   String   @default("Vận hành Nhà máy VSIP-02")
   badgeCode    String   @default("NXS-001")
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
@@ -24,21 +24,21 @@ model User {
 }
 
 model Device {
-  id               String    @id @default(cuid())
-  deviceCode       String    @unique
+  id               String   @id @default(cuid())
+  deviceCode       String   @unique
   name             String
-  zone             String    // ZONE_A | ZONE_B
-  deviceType       String    // MOTOR_VFD | PUMP_TANK | SOLENOID_VALVE | EXHAUST_FAN | PM25_SENSOR | GAS_SENSOR | COLD_ROOM | WASTEWATER
-  protocol         String    @default("MODBUS_TCP") // MODBUS_TCP | MQTT_ESP32 | OPC_UA
-  status           String    @default("RUNNING") // RUNNING | STOPPED | WARNING | FAULT | INTERLOCK_TRIPPED
-  isOnline         Boolean   @default(true)
-  isHardwareLive   Boolean   @default(false)
-  deviceToken      String    @unique
-  controlStateJson String    @default("{}")
-  lastMetricsJson  String    @default("{}")
-  lastHeartbeatAt  DateTime  @default(now())
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  zone             String   // ZONE_A | ZONE_B
+  deviceType       String   // MOTOR_VFD | PUMP_TANK | SOLENOID_VALVE | EXHAUST_FAN | PM25_SENSOR | GAS_SENSOR | COLD_ROOM | WASTEWATER
+  protocol         String   @default("MODBUS_TCP") // MODBUS_TCP | MQTT_ESP32 | OPC_UA
+  status           String   @default("RUNNING") // RUNNING | STOPPED | WARNING | FAULT | INTERLOCK_TRIPPED
+  isOnline         Boolean  @default(true)
+  isHardwareLive   Boolean  @default(false)
+  deviceToken      String   @unique
+  controlStateJson String   @default("{}")
+  lastMetricsJson  String   @default("{}")
+  lastHeartbeatAt  DateTime @default(now())
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   readings TelemetryReading[]
   alarms   AlarmEvent[]
@@ -129,7 +129,7 @@ model ControlAuditLog {
   targetDeviceCode  String?
   previousStateJson String?
   newStateJson      String?
-  source            String   @default("OPERATOR_HMI") // OPERATOR_HMI | AUTO_INTERLOCK | ESP32_EDGE
+  source            String   @default("OPERATOR_HMI") // OPERATOR_HMI | AUTO_INTERLOCK | ESP32_EDGE | MES_SEQUENCER
   ipAddress         String   @default("127.0.0.1")
   severity          String   @default("INFO") // INFO | WARN | CRITICAL
   createdAt         DateTime @default(now())
@@ -137,4 +137,58 @@ model ControlAuditLog {
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
+}
+
+model BatchOrder {
+  id                String    @id @default(cuid())
+  batchCode         String    @unique
+  recipeKey         String
+  recipeName        String
+  targetTempC       Float
+  targetPressureBar Float
+  volumeLiters      Int       @default(2000)
+  currentStageIndex Int       @default(0)
+  currentStageName  String
+  progressPct       Int       @default(0)
+  status            String    @default("RUNNING") // RUNNING | COMPLETED | ABORTED
+  startedByEmail    String
+  startedAt         DateTime  @default(now())
+  completedAt       DateTime?
+
+  @@index([status, startedAt])
+}
+
+model WorkOrder {
+  id             String    @id @default(cuid())
+  ticketCode     String    @unique
+  deviceCode     String
+  title          String
+  rootCause      String
+  spareParts     String    @default("Đang kiểm tra vật tư")
+  priority       String    @default("HIGH") // LOW | MEDIUM | HIGH | URGENT
+  status         String    @default("PENDING") // PENDING | IN_PROGRESS | COMPLETED
+  assigneeName   String    @default("KTV. Phạm Minh Tuấn")
+  createdByEmail String
+  source         String    @default("MANUAL") // MANUAL | AUTO_INTERLOCK | PREDICTIVE_AI
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model EnergySnapshot {
+  id               String   @id @default(cuid())
+  zoneAKw          Float
+  zoneBKw          Float
+  coldRoomKw       Float
+  totalKw          Float
+  cumulativeKwh    Float
+  powerFactor      Float
+  tariffType       String   @default("NORMAL") // NORMAL | PEAK
+  estimatedCostVnd Float
+  co2EmissionsKg   Float
+  recordedAt       DateTime @default(now())
+
+  @@index([recordedAt])
 }
