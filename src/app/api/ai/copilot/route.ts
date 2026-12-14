@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getClientIp } from "@/lib/auth";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { handleApiError, requireAuth } from "@/lib/rbac";
 import { copilotQuerySchema } from "@/lib/validations";
 import { askIndustrialCopilot } from "@/server/services/copilot.service";
@@ -8,6 +9,9 @@ export async function POST(req: NextRequest) {
   try {
     const session = await requireAuth();
     const ip = getClientIp(req);
+    const rl = checkRateLimit(`copilot:${session.userId}`, 30, 60_000);
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
+
     const body = await req.json();
     const parsed = copilotQuerySchema.safeParse(body);
 

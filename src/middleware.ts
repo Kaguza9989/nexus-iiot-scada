@@ -26,8 +26,7 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/favicon") ||
     PUBLIC_PATHS.includes(pathname) ||
     pathname.startsWith("/trace/") ||
-    pathname.startsWith("/api/trace/") ||
-    pathname === "/api/blockchain/tamper-test"
+    pathname.startsWith("/api/trace/")
   ) {
     return withSecurityHeaders(NextResponse.next());
   }

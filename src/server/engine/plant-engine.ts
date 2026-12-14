@@ -1521,9 +1521,11 @@ class HybridPlantEngine {
       frequencyHz?: number;
       valvePercent?: number;
       fanSpeed?: number;
+      confirmRiskAck?: boolean;
     },
     actor: SessionPayload,
-    ipAddress: string
+    ipAddress: string,
+    options?: { requireConfirmation?: boolean }
   ) {
     await this.ensureInitialized();
     const dev = this.devices.get(cmd.deviceCode);
@@ -1540,6 +1542,24 @@ class HybridPlantEngine {
     if (this.eStopActive && cmd.powerOn) {
       throw new Error(
         "BAD_REQUEST: Hệ thống đang ở trạng thái Dừng Khẩn Cấp (E-STOP). Vui lòng Reset E-STOP trước khi bật lại máy."
+      );
+    }
+
+    const motorTemp = this.devices.get("MTR-01")?.metrics.temperatureC ?? 0;
+    const isStoppingCoreActuator =
+      cmd.powerOn === false && (cmd.deviceCode === "MTR-01" || cmd.deviceCode === "PMP-01");
+    const isOverFrequency = cmd.deviceCode === "MTR-01" && (cmd.frequencyHz ?? 0) >= 52;
+    const isClosingCoolingWhileHot =
+      cmd.deviceCode === "VLV-01" &&
+      cmd.valvePercent !== undefined &&
+      cmd.valvePercent <= 15 &&
+      motorTemp >= 75;
+    const isDangerous =
+      isStoppingCoreActuator || isOverFrequency || isClosingCoolingWhileHot;
+
+    if (options?.requireConfirmation && isDangerous && !cmd.confirmRiskAck) {
+      throw new Error(
+        `BAD_REQUEST: Thao tác trên ${cmd.deviceCode} có rủi ro vận hành (ngắt tải khi đang chạy/quá ngưỡng nhiệt-tần số). Vui lòng xác nhận qua hộp thoại an toàn trên giao diện.`
       );
     }
 
@@ -1576,13 +1596,16 @@ class HybridPlantEngine {
       actorId: actor.userId,
       actorEmail: actor.email,
       actorRole: actor.role,
-      action: `SET_${dev.deviceCode}`,
+      action: isDangerous ? `SET_${dev.deviceCode}_CONFIRMED` : `SET_${dev.deviceCode}`,
       targetDeviceCode: dev.deviceCode,
       previousStateJson: JSON.stringify(prevState),
-      newStateJson: JSON.stringify(nextState),
+      newStateJson: JSON.stringify({
+        ...nextState,
+        ...(isDangerous ? { confirmRiskAck: Boolean(cmd.confirmRiskAck) } : {}),
+      }),
       source: "OPERATOR_HMI",
       ipAddress,
-      severity: "INFO",
+      severity: isDangerous ? "WARN" : "INFO",
     });
 
     this.broadcast();
@@ -1613,6 +1636,7 @@ class HybridPlantEngine {
       if (valve) {
         valve.controlState = { valvePercent: 35 };
         valve.metrics = { valveOpenPct: 35 };
+        valve.status = "RUNNING";
       }
       const fan = this.devices.get("FAN-01");
       if (fan) {
@@ -1625,6 +1649,21 @@ class HybridPlantEngine {
         gas.metrics = { coPpm: 8.2, nh3Ppm: 4.1 };
         gas.status = "RUNNING";
       }
+
+      await Promise.all(
+        [motor, valve, fan, gas]
+          .filter((d): d is DeviceSnapshotItem => Boolean(d))
+          .map((d) =>
+            prisma.device.update({
+              where: { deviceCode: d.deviceCode },
+              data: {
+                status: d.status,
+                controlStateJson: JSON.stringify(d.controlState),
+                lastMetricsJson: JSON.stringify(d.metrics),
+              },
+            })
+          )
+      );
 
       await prisma.alarmEvent.updateMany({
         where: { status: { in: ["UNACK", "ACK"] } },
@@ -1970,9 +2009,13 @@ class HybridPlantEngine {
     const motor = this.devices.get("MTR-01");
     const valve = this.devices.get("VLV-01");
 
-    const baseFreq = motor?.controlState.frequencyHz ?? 42;
+    const rawFreq = motor?.controlState.frequencyHz ?? 0;
+    const baseFreq = rawFreq > 0 ? rawFreq : 42;
     const simFreq = Math.min(60, Math.max(20, (baseFreq * params.productionLoadPct) / 100));
-    let simTemp = motor?.metrics.temperatureC ?? 62.4;
+    let simTemp =
+      motor?.metrics.temperatureC && motor.metrics.temperatureC > 40
+        ? motor.metrics.temperatureC
+        : 62.4;
     let simValve = params.valveOverridePct ?? valve?.controlState.valvePercent ?? 35;
     let integral = 0;
     let prevPv = simTemp;

@@ -21,7 +21,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const device = await plantEngine.sendCommand(parsed.data, session, ip);
+    const device = await plantEngine.sendCommand(parsed.data, session, ip, {
+      requireConfirmation: true,
+    });
     return NextResponse.json({ device, snapshot: plantEngine.getSnapshot() });
   } catch (error) {
     return handleApiError(error);

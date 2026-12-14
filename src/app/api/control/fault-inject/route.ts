@@ -18,6 +18,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (parsed.data.faultType !== "CLEAR_FAULTS" && !parsed.data.confirmRiskAck) {
+      return NextResponse.json(
+        {
+          error:
+            "Kích hoạt diễn tập sự cố FAT/SAT yêu cầu xác nhận an toàn trên giao diện trước khi thực thi.",
+        },
+        { status: 400 }
+      );
+    }
+
     const result = await plantEngine.injectFault(parsed.data.faultType, session, ip);
     return NextResponse.json({
       ...result,

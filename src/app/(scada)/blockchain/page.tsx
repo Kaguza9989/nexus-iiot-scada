@@ -11,6 +11,14 @@ export default async function BlockchainPage() {
 
   const chain = await verifyBlockchain();
   const canMint = session.role === "PLANT_DIRECTOR" || session.role === "CONTROL_ENGINEER";
+  const canTamperTest =
+    canMint || session.role === "SAFETY_AUDITOR";
 
-  return <BlockchainWorkspaceClient initialChain={chain} canMint={canMint} />;
+  return (
+    <BlockchainWorkspaceClient
+      initialChain={chain}
+      canMint={canMint}
+      canTamperTest={canTamperTest}
+    />
+  );
 }

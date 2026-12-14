@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getClientIp } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { handleApiError, requireAuth } from "@/lib/rbac";
 import { visionEventSchema } from "@/lib/validations";
 import { appendSignedAuditLog } from "@/server/services/ledger.service";
@@ -23,6 +24,9 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const session = await requireAuth();
+    const rl = checkRateLimit(`vision-evt:${session.userId}`, 30, 60_000);
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
+
     const body = await req.json();
     const parsed = visionEventSchema.safeParse(body);
 

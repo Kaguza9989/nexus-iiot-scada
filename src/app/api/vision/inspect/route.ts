@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getClientIp } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { handleApiError, requireAuth } from "@/lib/rbac";
 import { visionInspectSchema } from "@/lib/validations";
 import { analyzeVisionImage } from "@/server/services/copilot.service";
@@ -9,6 +10,9 @@ import { appendSignedAuditLog } from "@/server/services/ledger.service";
 export async function POST(req: NextRequest) {
   try {
     const session = await requireAuth();
+    const rl = checkRateLimit(`vision-inspect:${session.userId}`, 20, 60_000);
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec);
+
     const body = await req.json();
     const parsed = visionInspectSchema.safeParse(body);
 

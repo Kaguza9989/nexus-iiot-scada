@@ -5,6 +5,11 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+export function maskDeviceToken(token: string): string {
+  if (!token || token.length <= 8) return "••••••••";
+  return `${token.slice(0, 4)}••••••${token.slice(-4)}`;
+}
+
 export function safeJsonParse<T>(json: string | null | undefined, fallback: T): T {
   if (!json) return fallback;
   try {

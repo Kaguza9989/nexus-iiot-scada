@@ -26,6 +26,7 @@ import {
   Sparkles,
   Map,
   Layers,
+  RefreshCw,
 } from "lucide-react";
 import type { DeviceSnapshotItem, PlantSnapshot } from "@/server/engine/plant-engine";
 import type { SessionPayload } from "@/lib/auth";
@@ -35,6 +36,11 @@ import { DigitalTwinPid } from "@/components/scada/digital-twin-pid";
 import { FactoryFloorMap } from "@/components/scada/factory-floor-map";
 import { DeviceControlDrawer } from "@/components/scada/device-control-drawer";
 import { WhatIfSandbox } from "@/components/scada/what-if-sandbox";
+import { useTelemetryStream } from "@/components/scada/telemetry-stream-context";
+import {
+  ConfirmActionModal,
+  type DangerousActionSpec,
+} from "@/components/ui/confirm-action-modal";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,8 +55,15 @@ export function ScadaWorkspaceClient({
   session: SessionPayload;
 }) {
   const { toast } = useToast();
-  const [snapshot, setSnapshot] = React.useState<PlantSnapshot>(initialSnapshot);
-  const [streamStatus, setStreamStatus] = React.useState<"CONNECTING" | "LIVE" | "RECONNECTING">("CONNECTING");
+  const {
+    snapshot: streamSnapshot,
+    status: streamStatus,
+    reconnectNow,
+    pushSnapshot,
+  } = useTelemetryStream();
+  const [snapshot, setSnapshot] = React.useState<PlantSnapshot>(
+    streamSnapshot ?? initialSnapshot
+  );
 
   const [eStopModalOpen, setEStopModalOpen] = React.useState(false);
   const [eStopConfirmInput, setEStopConfirmInput] = React.useState("");
@@ -58,6 +71,10 @@ export function ScadaWorkspaceClient({
   const [creatingCmms, setCreatingCmms] = React.useState(false);
   const [lotoModalDevice, setLotoModalDevice] = React.useState<DeviceSnapshotItem | null>(null);
   const [lotoReasonInput, setLotoReasonInput] = React.useState("Bảo trì cơ điện / Cô lập an toàn");
+  const [pendingConfirm, setPendingConfirm] = React.useState<{
+    spec: DangerousActionSpec;
+    run: () => Promise<void>;
+  } | null>(null);
 
   // V4.0 Deck Tabs
   const [activeDeckTab, setActiveDeckTab] = React.useState<"CONTROL" | "PID" | "WHATIF">("CONTROL");
@@ -134,42 +151,21 @@ export function ScadaWorkspaceClient({
   const lastAlarmIdRef = React.useRef<string | null>(initialSnapshot.activeAlarms[0]?.id ?? null);
 
   React.useEffect(() => {
-    const es = new EventSource("/api/telemetry/stream");
+    if (!streamSnapshot) return;
+    setSnapshot(streamSnapshot);
+    syncSlidersFromSnapshot(streamSnapshot);
 
-    es.onopen = () => {
-      setStreamStatus("LIVE");
-    };
-
-    es.onmessage = (event) => {
-      try {
-        const next = JSON.parse(event.data) as PlantSnapshot;
-        setSnapshot(next);
-        syncSlidersFromSnapshot(next);
-        setStreamStatus("LIVE");
-
-        const latestAlarm = next.activeAlarms[0];
-        if (
-          latestAlarm &&
-          latestAlarm.status === "UNACK" &&
-          latestAlarm.severity === "CRITICAL" &&
-          latestAlarm.id !== lastAlarmIdRef.current
-        ) {
-          lastAlarmIdRef.current = latestAlarm.id;
-          IndustrialAudio.playAlarmBeep();
-        }
-      } catch {
-        // Ignore malformed or keepalive frame
-      }
-    };
-
-    es.onerror = () => {
-      setStreamStatus("RECONNECTING");
-    };
-
-    return () => {
-      es.close();
-    };
-  }, [syncSlidersFromSnapshot]);
+    const latestAlarm = streamSnapshot.activeAlarms[0];
+    if (
+      latestAlarm &&
+      latestAlarm.status === "UNACK" &&
+      latestAlarm.severity === "CRITICAL" &&
+      latestAlarm.id !== lastAlarmIdRef.current
+    ) {
+      lastAlarmIdRef.current = latestAlarm.id;
+      IndustrialAudio.playAlarmBeep();
+    }
+  }, [streamSnapshot, syncSlidersFromSnapshot]);
 
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -263,84 +259,216 @@ export function ScadaWorkspaceClient({
   const displayedSnapshot =
     dvrMode === "REPLAY" && dvrFrames[dvrIndex] ? dvrFrames[dvrIndex] : snapshot;
 
+  const executeDeviceCommand = React.useCallback(
+    async (payload: {
+      deviceCode: "MTR-01" | "PMP-01" | "VLV-01" | "FAN-01";
+      powerOn?: boolean;
+      frequencyHz?: number;
+      valvePercent?: number;
+      fanSpeed?: number;
+      confirmRiskAck?: boolean;
+    }) => {
+      IndustrialAudio.playCommandClick();
+      setBusyAction(true);
+      try {
+        const res = await fetch("/api/control/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const json = (await res.json()) as { error?: string; snapshot?: PlantSnapshot };
+        if (!res.ok) {
+          toast(json.error || "Không thể gửi lệnh.", "warning");
+          return;
+        }
+        if (json.snapshot) {
+          setSnapshot(json.snapshot);
+          pushSnapshot(json.snapshot);
+          syncSlidersFromSnapshot(json.snapshot);
+        }
+        toast(`Đã thực thi lệnh điều khiển trên ${payload.deviceCode}`, "success");
+      } finally {
+        setBusyAction(false);
+      }
+    },
+    [pushSnapshot, syncSlidersFromSnapshot, toast]
+  );
+
   async function sendDeviceCommand(payload: {
     deviceCode: "MTR-01" | "PMP-01" | "VLV-01" | "FAN-01";
     powerOn?: boolean;
     frequencyHz?: number;
     valvePercent?: number;
     fanSpeed?: number;
+    confirmRiskAck?: boolean;
   }) {
     if (!canControl) {
-      toast("Tài khoản VIEWER chỉ được giám sát, không có quyền gửi lệnh OT.", "warning");
+      toast("Tài khoản hiện tại chỉ được giám sát, không có quyền gửi lệnh OT.", "warning");
       return;
     }
-    IndustrialAudio.playCommandClick();
-    setBusyAction(true);
-    try {
-      const res = await fetch("/api/control/command", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+
+    const batchWarn = snapshot.activeBatch
+      ? ` Lưu ý: Mẻ sản xuất ${snapshot.activeBatch.batchCode} (${snapshot.activeBatch.recipeName}) đang chạy!`
+      : "";
+
+    if (payload.powerOn === false && (payload.deviceCode === "MTR-01" || payload.deviceCode === "PMP-01")) {
+      const targetName =
+        payload.deviceCode === "MTR-01"
+          ? "MTR-01 — Động cơ Chính & Biến tần"
+          : "PMP-01 — Bơm Cao áp & Bồn Áp suất";
+      setPendingConfirm({
+        spec: {
+          title: `Xác nhận Dừng ${payload.deviceCode}`,
+          deviceLabel: targetName,
+          actionLabel: "Ngắt nguồn / Dừng chạy thiết bị",
+          consequence:
+            payload.deviceCode === "MTR-01"
+              ? `Động cơ chính sẽ ngắt truyền động về 0 RPM, làm gián đoạn quá trình khuấy/truyền động.${batchWarn}`
+              : `Bơm áp suất sẽ ngừng cấp lưu lượng thanh trùng (0 L/phút), có thể làm sụt áp bồn chứa.${batchWarn}`,
+          severity: snapshot.activeBatch ? "CRITICAL" : "WARNING",
+          confirmButtonText: `Xác nhận Dừng ${payload.deviceCode}`,
+        },
+        run: () => executeDeviceCommand({ ...payload, confirmRiskAck: true }),
       });
-      const json = (await res.json()) as { error?: string; snapshot?: PlantSnapshot };
-      if (!res.ok) {
-        toast(json.error || "Không thể gửi lệnh.", "warning");
-        return;
-      }
-      if (json.snapshot) {
-        setSnapshot(json.snapshot);
-        syncSlidersFromSnapshot(json.snapshot);
-      }
-      toast(`Đã thực thi lệnh điều khiển trên ${payload.deviceCode}`, "success");
-    } finally {
-      setBusyAction(false);
+      return;
     }
+
+    if (payload.deviceCode === "MTR-01" && (payload.frequencyHz ?? 0) >= 52) {
+      setPendingConfirm({
+        spec: {
+          title: "Xác nhận Chạy Tần số Cao (>= 52 Hz)",
+          deviceLabel: "MTR-01 — Động cơ Chính & Biến tần",
+          actionLabel: `Đặt biến tần lên ${payload.frequencyHz} Hz`,
+          consequence:
+            "Vận hành vùng tải cao làm tăng dòng điện, độ rung vòng bi và sinh nhiệt nhanh. Có thể kích hoạt Auto-Interlock nếu vượt 95°C.",
+          severity: "WARNING",
+          confirmButtonText: `Áp dụng ${payload.frequencyHz} Hz`,
+        },
+        run: () => executeDeviceCommand({ ...payload, confirmRiskAck: true }),
+      });
+      return;
+    }
+
+    if (
+      payload.deviceCode === "VLV-01" &&
+      payload.valvePercent !== undefined &&
+      payload.valvePercent <= 15 &&
+      motorTemp >= 75
+    ) {
+      setPendingConfirm({
+        spec: {
+          title: "Cảnh báo Đóng Van Giải nhiệt khi Động cơ Nóng",
+          deviceLabel: "VLV-01 — Van Xả & Làm mát Điện từ",
+          actionLabel: `Giảm độ mở van xuống ${payload.valvePercent}%`,
+          consequence: `Động cơ MTR-01 đang ở ${motorTemp.toFixed(1)}°C. Đóng van làm mát xuống ≤15% có thể gây quá nhiệt và sập liên động.`,
+          severity: "CRITICAL",
+          confirmButtonText: "Vẫn đóng Van",
+        },
+        run: () => executeDeviceCommand({ ...payload, confirmRiskAck: true }),
+      });
+      return;
+    }
+
+    await executeDeviceCommand(payload);
   }
+
+  const executeFaultInject = React.useCallback(
+    async (
+      faultType: "MOTOR_JAM_OVERHEAT" | "TOXIC_GAS_LEAK" | "BEARING_DEGRADATION" | "CLEAR_FAULTS",
+      confirmRiskAck = false
+    ) => {
+      setBusyAction(true);
+      try {
+        const res = await fetch("/api/control/fault-inject", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ faultType, confirmRiskAck }),
+        });
+        const json = (await res.json()) as {
+          error?: string;
+          interlockTriggered?: boolean;
+          interlockLatencyMs?: number;
+          actionsTaken?: string[];
+          snapshot?: PlantSnapshot;
+        };
+        if (!res.ok) {
+          toast(json.error || "Lỗi kích hoạt kịch bản kiểm thử liên động.", "warning");
+          return;
+        }
+        if (json.snapshot) {
+          setSnapshot(json.snapshot);
+          pushSnapshot(json.snapshot);
+          syncSlidersFromSnapshot(json.snapshot);
+        }
+
+        if (faultType === "CLEAR_FAULTS") {
+          toast("Đã khôi phục toàn bộ nhà máy về trạng thái vận hành bình thường!", "success");
+        } else if (json.interlockTriggered) {
+          IndustrialAudio.playAlarmBeep();
+          toast(
+            `AUTO-INTERLOCK KÍCH HOẠT TRONG ${json.interlockLatencyMs}ms: ${(json.actionsTaken || []).join("; ")}`,
+            "warning"
+          );
+        } else {
+          toast(`Đã kích hoạt kịch bản kiểm thử ${faultType} để theo dõi bảo trì dự đoán.`, "info");
+        }
+      } finally {
+        setBusyAction(false);
+      }
+    },
+    [pushSnapshot, syncSlidersFromSnapshot, toast]
+  );
 
   async function injectFault(
     faultType: "MOTOR_JAM_OVERHEAT" | "TOXIC_GAS_LEAK" | "BEARING_DEGRADATION" | "CLEAR_FAULTS"
   ) {
     if (!canControl) {
-      toast("Tài khoản VIEWER không được kích hoạt sự cố thử nghiệm.", "warning");
+      toast("Tài khoản hiện tại không được kích hoạt sự cố thử nghiệm.", "warning");
       return;
     }
-    setBusyAction(true);
-    try {
-      const res = await fetch("/api/control/fault-inject", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ faultType }),
-      });
-      const json = (await res.json()) as {
-        error?: string;
-        interlockTriggered?: boolean;
-        interlockLatencyMs?: number;
-        actionsTaken?: string[];
-        snapshot?: PlantSnapshot;
-      };
-      if (!res.ok) {
-        toast(json.error || "Lỗi kích hoạt kịch bản kiểm thử liên động.", "warning");
-        return;
-      }
-      if (json.snapshot) {
-        setSnapshot(json.snapshot);
-        syncSlidersFromSnapshot(json.snapshot);
-      }
 
-      if (faultType === "CLEAR_FAULTS") {
-        toast("Đã khôi phục toàn bộ nhà máy về trạng thái vận hành bình thường!", "success");
-      } else if (json.interlockTriggered) {
-        IndustrialAudio.playAlarmBeep();
-        toast(
-          `AUTO-INTERLOCK KÍCH HOẠT TRONG ${json.interlockLatencyMs}ms: ${(json.actionsTaken || []).join("; ")}`,
-          "warning"
-        );
-      } else {
-        toast(`Đã kích hoạt kịch bản kiểm thử ${faultType} để theo dõi bảo trì dự đoán.`, "info");
-      }
-    } finally {
-      setBusyAction(false);
+    if (faultType === "CLEAR_FAULTS") {
+      await executeFaultInject("CLEAR_FAULTS", true);
+      return;
     }
+
+    const scenarioMeta: Record<
+      "MOTOR_JAM_OVERHEAT" | "TOXIC_GAS_LEAK" | "BEARING_DEGRADATION",
+      DangerousActionSpec
+    > = {
+      MOTOR_JAM_OVERHEAT: {
+        title: "Diễn tập Sự cố Quá nhiệt Động cơ (>95°C)",
+        deviceLabel: "MTR-01 & VLV-01 (Phân khu A)",
+        actionLabel: "Bơm sự cố kẹt trục / quá nhiệt 99.4°C",
+        consequence:
+          "Sẽ kích hoạt Auto-Interlock ngắt động cơ MTR-01, mở Van VLV-01 100%, phát còi cảnh báo CRITICAL và tạo phiếu bảo trì khẩn CMMS.",
+        severity: "CRITICAL",
+        confirmButtonText: "Kích hoạt Diễn tập Quá nhiệt",
+      },
+      TOXIC_GAS_LEAK: {
+        title: "Diễn tập Rò rỉ Khí độc CO / NH₃",
+        deviceLabel: "ENV-GAS & FAN-01",
+        actionLabel: "Bơm sự cố CO > 58 ppm / NH₃ > 34 ppm",
+        consequence:
+          "Sẽ kích hoạt báo động khí độc vượt ngưỡng QCVN, tự động bật Quạt hút FAN-01 100% công suất và ghi nhận chuỗi sự kiện SOE.",
+        severity: "CRITICAL",
+        confirmButtonText: "Kích hoạt Diễn tập Khí độc",
+      },
+      BEARING_DEGRADATION: {
+        title: "Diễn tập Suy giảm Vòng bi (ISO 10816)",
+        deviceLabel: "MTR-01 (Trục truyền động)",
+        actionLabel: "Tăng độ rung giả lập lên 7.4 mm/s",
+        consequence:
+          "Thiết bị sẽ chuyển trạng thái WARNING/FAULT để kiểm chứng thuật toán chẩn đoán Predictive AI và cảnh báo bảo trì sớm.",
+        severity: "WARNING",
+        confirmButtonText: "Kích hoạt Diễn tập Rung động",
+      },
+    };
+
+    setPendingConfirm({
+      spec: scenarioMeta[faultType],
+      run: () => executeFaultInject(faultType, true),
+    });
   }
 
   async function handleQuickCmmsFromInterlock() {
@@ -442,10 +570,23 @@ export function ScadaWorkspaceClient({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 flex-wrap">
-            <Badge variant={streamStatus === "LIVE" ? "success" : "warning"}>
-              <span className="h-2 w-2 rounded-full bg-current animate-pulse" />
-              {streamStatus === "LIVE" ? "SSE STREAMING 1s" : "ĐANG KẾT NỐI LẠI..."}
-            </Badge>
+            {streamStatus === "LIVE" ? (
+              <Badge variant="success">
+                <span className="h-2 w-2 rounded-full bg-current animate-pulse" />
+                SSE STREAMING 1s
+              </Badge>
+            ) : (
+              <button
+                type="button"
+                onClick={reconnectNow}
+                className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 text-xs font-bold text-rose-500 hover:bg-rose-500/25 cursor-pointer"
+              >
+                <RefreshCw className={`h-3 w-3 ${streamStatus === "RECONNECTING" ? "animate-spin" : ""}`} />
+                {streamStatus === "DISCONNECTED"
+                  ? "MẤT KẾT NỐI • BẤM THỬ LẠI"
+                  : "ĐANG KẾT NỐI LẠI..."}
+              </button>
+            )}
             <Badge variant="default">
               Mạng Điều khiển Phân tán OT/IIoT • VSIP-02
             </Badge>
@@ -1463,6 +1604,19 @@ export function ScadaWorkspaceClient({
           setLotoModalDevice(dev);
         }}
         onReleaseLoto={(dev) => handleLotoToggle(dev, false)}
+      />
+
+      <ConfirmActionModal
+        open={Boolean(pendingConfirm)}
+        spec={pendingConfirm?.spec ?? null}
+        busy={busyAction}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={async () => {
+          if (!pendingConfirm) return;
+          const runFn = pendingConfirm.run;
+          setPendingConfirm(null);
+          await runFn();
+        }}
       />
     </div>
   );

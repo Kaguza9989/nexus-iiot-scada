@@ -519,4 +519,176 @@ export const AnalyticsService = {
 
     return "\uFEFF" + lines.join("\r\n");
   },
+
+  async getEnvironmentHistory(params: {
+    range?: string;
+    from?: string;
+    to?: string;
+    deviceCode?: string;
+  }) {
+    await plantEngine.ensureInitialized();
+
+    const now = new Date();
+    let fromDate: Date;
+    let toDate: Date = now;
+
+    if (params.range === "custom" && params.from) {
+      const parsedFrom = new Date(params.from);
+      const parsedTo = params.to ? new Date(params.to) : now;
+      fromDate = Number.isNaN(parsedFrom.getTime())
+        ? new Date(now.getTime() - 24 * 3600 * 1000)
+        : parsedFrom;
+      toDate = Number.isNaN(parsedTo.getTime()) ? now : parsedTo;
+    } else {
+      const rangeMsMap: Record<string, number> = {
+        "15m": 15 * 60 * 1000,
+        "1h": 60 * 60 * 1000,
+        "6h": 6 * 3600 * 1000,
+        "24h": 24 * 3600 * 1000,
+        "7d": 7 * 24 * 3600 * 1000,
+      };
+      const deltaMs = rangeMsMap[params.range || "24h"] ?? 24 * 3600 * 1000;
+      fromDate = new Date(now.getTime() - deltaMs);
+    }
+
+    const envCodes = ["ENV-PM25", "ENV-GAS", "ENV-COLD", "ENV-WW"];
+    const targetCodes =
+      params.deviceCode && params.deviceCode !== "ALL" && envCodes.includes(params.deviceCode)
+        ? [params.deviceCode]
+        : envCodes;
+
+    const envDevices = await prisma.device.findMany({
+      where: { deviceCode: { in: targetCodes } },
+      select: { id: true, deviceCode: true, name: true },
+    });
+
+    const idToCode = new Map(envDevices.map((d) => [d.id, d.deviceCode]));
+    const deviceIds = envDevices.map((d) => d.id);
+
+    const rows =
+      deviceIds.length > 0
+        ? await prisma.telemetryReading.findMany({
+            where: {
+              deviceId: { in: deviceIds },
+              recordedAt: { gte: fromDate, lte: toDate },
+            },
+            orderBy: { recordedAt: "asc" },
+            take: 600,
+          })
+        : [];
+
+    // Group readings by rounded 10s bucket so multi-sensor readings align cleanly on charts
+    const bucketMap = new Map<
+      string,
+      {
+        timestamp: string;
+        time: string;
+        pm25UgM3: number | null;
+        coPpm: number | null;
+        nh3Ppm: number | null;
+        temperatureC: number | null;
+        humidityPct: number | null;
+        phLevel: number | null;
+        wastewaterFlowLpm: number | null;
+      }
+    >();
+
+    for (const r of rows) {
+      const code = idToCode.get(r.deviceId) || "";
+      const bucketSec = Math.floor(r.recordedAt.getTime() / 10_000) * 10_000;
+      const key = String(bucketSec);
+      const existing = bucketMap.get(key) ?? {
+        timestamp: new Date(bucketSec).toISOString(),
+        time: new Date(bucketSec).toLocaleTimeString("vi-VN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }),
+        pm25UgM3: null,
+        coPpm: null,
+        nh3Ppm: null,
+        temperatureC: null,
+        humidityPct: null,
+        phLevel: null,
+        wastewaterFlowLpm: null,
+      };
+      if (code === "ENV-PM25" && r.pm25UgM3 !== null) existing.pm25UgM3 = r.pm25UgM3;
+      if (code === "ENV-GAS") {
+        if (r.coPpm !== null) existing.coPpm = r.coPpm;
+        if (r.nh3Ppm !== null) existing.nh3Ppm = r.nh3Ppm;
+      }
+      if (code === "ENV-COLD") {
+        if (r.temperatureC !== null) existing.temperatureC = r.temperatureC;
+        if (r.humidityPct !== null) existing.humidityPct = r.humidityPct;
+      }
+      if (code === "ENV-WW") {
+        if (r.phLevel !== null) existing.phLevel = r.phLevel;
+        if (r.wastewaterFlowLpm !== null) existing.wastewaterFlowLpm = r.wastewaterFlowLpm;
+      }
+      bucketMap.set(key, existing);
+    }
+
+    const allBuckets = Array.from(bucketMap.values());
+    const maxChartPoints = 80;
+    const step = Math.max(1, Math.ceil(allBuckets.length / maxChartPoints));
+    const chartSeries = allBuckets.filter((_, idx) => idx % step === 0 || idx === allBuckets.length - 1);
+
+    const records = rows
+      .slice(-120)
+      .reverse()
+      .map((r) => ({
+        id: r.id,
+        deviceCode: idToCode.get(r.deviceId) || "ENV",
+        source: r.source,
+        pm25UgM3: r.pm25UgM3,
+        coPpm: r.coPpm,
+        nh3Ppm: r.nh3Ppm,
+        temperatureC: r.temperatureC,
+        humidityPct: r.humidityPct,
+        phLevel: r.phLevel,
+        wastewaterFlowLpm: r.wastewaterFlowLpm,
+        recordedAt: r.recordedAt.toISOString(),
+      }));
+
+    return {
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+      totalMatched: rows.length,
+      chartSeries,
+      records,
+    };
+  },
+
+  async generateEnvironmentCsv(params: {
+    range?: string;
+    from?: string;
+    to?: string;
+    deviceCode?: string;
+  }): Promise<string> {
+    const data = await this.getEnvironmentHistory(params);
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+
+    const lines: string[] = [
+      "=== DU LIEU LICH SU QUAN TRAC MOI TRUONG — NEXUS SCADA VSIP-02 ===",
+      `Khoang thoi gian,${data.from},${data.to}`,
+      "Thoi Gian,Tram Cam Bien,Nguon,PM2.5 (ug/m3),CO (ppm),NH3 (ppm),Nhiet Do (C),Do Am (%),pH,Luu Luong Xa (L/phut)",
+      ...data.records.map((r) =>
+        [
+          r.recordedAt,
+          r.deviceCode,
+          r.source,
+          r.pm25UgM3 ?? "",
+          r.coPpm ?? "",
+          r.nh3Ppm ?? "",
+          r.temperatureC ?? "",
+          r.humidityPct ?? "",
+          r.phLevel ?? "",
+          r.wastewaterFlowLpm ?? "",
+        ]
+          .map(esc)
+          .join(",")
+      ),
+    ];
+    return "\uFEFF" + lines.join("\r\n");
+  },
 };

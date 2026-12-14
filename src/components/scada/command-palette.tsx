@@ -21,6 +21,7 @@ import {
   CornerDownLeft,
   ScanEye,
   Blocks,
+  ThermometerSun,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -66,6 +67,15 @@ export function CommandPalette({
         badge: "/scada",
         icon: Gauge,
         run: () => router.push("/scada"),
+      },
+      {
+        id: "nav-environment",
+        group: "Phân hệ",
+        label: "Giám sát Môi trường & QCVN",
+        keywords: "environment pm25 co nh3 ph cold room qcvn moi truong",
+        badge: "/environment",
+        icon: ThermometerSun,
+        run: () => router.push("/environment"),
       },
       {
         id: "nav-mes",

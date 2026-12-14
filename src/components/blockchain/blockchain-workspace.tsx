@@ -88,9 +88,11 @@ function formatBlockPayloadRows(payloadJson: string): Array<{ label: string; val
 export function BlockchainWorkspaceClient({
   initialChain,
   canMint,
+  canTamperTest = false,
 }: {
   initialChain: ChainState;
   canMint: boolean;
+  canTamperTest?: boolean;
 }) {
   const { toast } = useToast();
   const [chain, setChain] = React.useState(initialChain);
@@ -193,7 +195,7 @@ export function BlockchainWorkspaceClient({
             </p>
           </div>
         </div>
-        {!chain.valid && chain.tamperedBlockId && (
+        {!chain.valid && chain.tamperedBlockId && canTamperTest && (
           <Button
             variant="outline"
             onClick={() => void handleTamperAction(chain.tamperedBlockId!, "RESTORE")}
@@ -243,7 +245,7 @@ export function BlockchainWorkspaceClient({
                     </Button>
                   </Link>
                 )}
-                {b.blockNumber > 0 && (
+                {b.blockNumber > 0 && canTamperTest && (
                   b.isIntact ? (
                     <Button
                       size="sm"

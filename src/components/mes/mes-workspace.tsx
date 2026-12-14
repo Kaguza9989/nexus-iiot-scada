@@ -16,11 +16,12 @@ import {
   QrCode,
 } from "lucide-react";
 import { BATCH_RECIPES } from "@/lib/recipes";
-import type { ActiveBatchState, PlantSnapshot } from "@/server/engine/plant-engine";
+import type { ActiveBatchState } from "@/server/engine/plant-engine";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/providers";
+import { useTelemetryStream } from "@/components/scada/telemetry-stream-context";
 
 interface BatchHistoryRow {
   id: string;
@@ -77,24 +78,19 @@ export function MesWorkspaceClient({
     }
   }, []);
 
-  // Listen to SSE for real-time 4-stage progress
+  const { snapshot: streamSnapshot } = useTelemetryStream();
+  const prevStreamBatchIdRef = React.useRef<string | null>(initialActiveBatch?.id ?? null);
+
+  // Sync real-time 4-stage progress from shared SSE context
   React.useEffect(() => {
-    const es = new EventSource("/api/telemetry/stream");
-    es.onmessage = (e) => {
-      try {
-        const snap = JSON.parse(e.data) as PlantSnapshot;
-        setActiveBatch((prev) => {
-          if (prev && !snap.activeBatch) {
-            void reloadHistory();
-          }
-          return snap.activeBatch;
-        });
-      } catch {
-        // ignore
-      }
-    };
-    return () => es.close();
-  }, [reloadHistory]);
+    if (!streamSnapshot) return;
+    const nextBatch = streamSnapshot.activeBatch;
+    if (prevStreamBatchIdRef.current && !nextBatch) {
+      void reloadHistory();
+    }
+    prevStreamBatchIdRef.current = nextBatch?.id ?? null;
+    setActiveBatch(nextBatch);
+  }, [streamSnapshot, reloadHistory]);
 
   async function handleStartBatch(recipeKey: string) {
     if (!canControl) {

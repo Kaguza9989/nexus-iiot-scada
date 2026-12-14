@@ -11,8 +11,13 @@ export async function GET() {
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
+    console.error("[HEALTH_CHECK_ERROR]", error);
     return NextResponse.json(
-      { status: "error", error: String(error) },
+      {
+        status: "error",
+        service: "nexus-scada-iiot",
+        database: "disconnected",
+      },
       { status: 500 }
     );
   }

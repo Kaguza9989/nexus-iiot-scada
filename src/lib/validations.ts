@@ -11,6 +11,7 @@ export const deviceCommandSchema = z.object({
   frequencyHz: z.number().min(0).max(60).optional(),
   valvePercent: z.number().min(0).max(100).optional(),
   fanSpeed: z.number().min(0).max(100).optional(),
+  confirmRiskAck: z.boolean().optional(),
 });
 
 export const faultInjectSchema = z.object({
@@ -20,6 +21,7 @@ export const faultInjectSchema = z.object({
     "BEARING_DEGRADATION",
     "CLEAR_FAULTS",
   ]),
+  confirmRiskAck: z.boolean().optional(),
 });
 
 export const eStopSchema = z.object({

@@ -28,7 +28,7 @@ const ESP32_CPP_CODE = `#include <WiFi.h>
 const char* WIFI_SSID     = "VSIP02_IIOT_VLAN";
 const char* WIFI_PASS     = "********";
 const char* SERVER_URL    = "http://192.168.1.100:3000";
-const char* DEVICE_TOKEN  = "nxs_esp32_env_gas_2026"; // Thay theo Device Token của bạn
+const char* DEVICE_TOKEN  = "<YOUR_ENV_GAS_DEVICE_TOKEN>"; // Lấy từ mục Danh sách Device Token (chỉ Director/Engineer)
 
 const int PIN_RELAY_FAN   = 26; // Chân điều khiển Relay Quạt hút / Động cơ
 const int PIN_MQ2_GAS     = 34; // Cảm biến khí CO / Khói (Analog ADC)
@@ -69,7 +69,7 @@ void loop() {
     // B. Nhận lệnh Điều khiển 2 chiều & E-STOP (GET /api/edge/command)
     HTTPClient cmdHttp;
     cmdHttp.begin(String(SERVER_URL) + "/api/edge/command");
-    cmdHttp.addHeader("x-device-token", "nxs_esp32_fan01_2026");
+    cmdHttp.addHeader("x-device-token", "<YOUR_FAN01_DEVICE_TOKEN>");
     if (cmdHttp.GET() == 200) {
       StaticJsonDocument<256> resDoc;
       deserializeJson(resDoc, cmdHttp.getString());
@@ -84,8 +84,10 @@ void loop() {
 
 export function HardwareIntegrationClient({
   devices,
+  canManageEdge = false,
 }: {
   devices: HardwareDeviceRow[];
+  canManageEdge?: boolean;
 }) {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = React.useState<"UNS" | "SDK">("UNS");
@@ -227,9 +229,9 @@ export function HardwareIntegrationClient({
                   </div>
                 </div>
 
-                <Button type="submit" disabled={sending} className="w-full">
+                <Button type="submit" disabled={sending || !canManageEdge} className="w-full">
                   {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                  Bắn Gói tin Phần cứng lên SCADA
+                  {canManageEdge ? "Bắn Gói tin Phần cứng lên SCADA" : "Chỉ Director / Engineer được gửi gói Edge"}
                 </Button>
               </form>
 
@@ -255,13 +257,19 @@ export function HardwareIntegrationClient({
                     </div>
                     <p className="font-mono text-[11px] text-muted-foreground truncate">{d.deviceToken}</p>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => copyText(d.deviceToken, `Token ${d.deviceCode}`)}
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                  </Button>
+                  {canManageEdge ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => copyText(d.deviceToken, `Token ${d.deviceCode}`)}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </Button>
+                  ) : (
+                    <Badge variant="outline" className="text-[10px]">
+                      Masked
+                    </Badge>
+                  )}
                 </div>
               ))}
             </CardContent>

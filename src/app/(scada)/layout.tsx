@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { plantEngine } from "@/server/engine/plant-engine";
 import { ScadaShell } from "@/components/scada-shell";
+import { TelemetryStreamProvider } from "@/components/scada/telemetry-stream-context";
 
 export default async function ScadaLayout({
   children,
@@ -12,5 +14,12 @@ export default async function ScadaLayout({
     redirect("/login");
   }
 
-  return <ScadaShell session={session}>{children}</ScadaShell>;
+  await plantEngine.ensureInitialized();
+  const initialSnapshot = plantEngine.getSnapshot();
+
+  return (
+    <TelemetryStreamProvider initialSnapshot={initialSnapshot}>
+      <ScadaShell session={session}>{children}</ScadaShell>
+    </TelemetryStreamProvider>
+  );
 }

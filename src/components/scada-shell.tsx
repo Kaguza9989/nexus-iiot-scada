@@ -29,6 +29,10 @@ import {
   Minimize2,
   ScanEye,
   Blocks,
+  ThermometerSun,
+  Wifi,
+  WifiOff,
+  RefreshCw,
 } from "lucide-react";
 import type { SessionPayload } from "@/lib/auth";
 import { getCurrentShiftInfo, ROLE_LABELS } from "@/lib/utils";
@@ -41,12 +45,18 @@ import { AiAdvisorDrawer } from "@/components/scada/ai-advisor-drawer";
 import { ShiftHandoverDrawer } from "@/components/scada/shift-handover-drawer";
 import { CommandPalette } from "@/components/scada/command-palette";
 import { CopilotWidget } from "@/components/scada/copilot-widget";
+import { useTelemetryStream } from "@/components/scada/telemetry-stream-context";
 
 const NAV_ITEMS = [
   {
     href: "/scada",
     label: "Trung tâm SCADA & Digital Twin",
     icon: Gauge,
+  },
+  {
+    href: "/environment",
+    label: "Giám sát Môi trường & QCVN",
+    icon: ThermometerSun,
   },
   {
     href: "/mes",
@@ -116,7 +126,15 @@ export function ScadaShell({
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [wallboardMode, setWallboardMode] = React.useState(false);
   const shiftInfo = getCurrentShiftInfo();
-  const [eStopActive, setEStopActive] = React.useState(false);
+  const {
+    snapshot: liveSnapshot,
+    status: streamStatus,
+    reconnectNow,
+    pushSnapshot,
+  } = useTelemetryStream();
+  const [eStopActive, setEStopActive] = React.useState(
+    Boolean(liveSnapshot?.eStopActive)
+  );
   const [eStopModalOpen, setEStopModalOpen] = React.useState(false);
   const [eStopInput, setEStopInput] = React.useState("");
   const [eStopBusy, setEStopBusy] = React.useState(false);
@@ -140,23 +158,10 @@ export function ScadaShell({
   }, []);
 
   React.useEffect(() => {
-    const syncSnapshot = async () => {
-      try {
-        const res = await fetch("/api/telemetry/snapshot");
-        if (res.ok) {
-          const json = (await res.json()) as { snapshot?: { eStopActive?: boolean } };
-          if (json.snapshot?.eStopActive !== undefined) {
-            setEStopActive(json.snapshot.eStopActive);
-          }
-        }
-      } catch {
-        // ignore network hiccup
-      }
-    };
-    void syncSnapshot();
-    const id = setInterval(() => void syncSnapshot(), 4000);
-    return () => clearInterval(id);
-  }, []);
+    if (liveSnapshot?.eStopActive !== undefined) {
+      setEStopActive(liveSnapshot.eStopActive);
+    }
+  }, [liveSnapshot?.eStopActive]);
 
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -248,11 +253,14 @@ export function ScadaShell({
       });
       const json = (await res.json()) as {
         error?: string;
-        snapshot?: { eStopActive?: boolean };
+        snapshot?: import("@/server/engine/plant-engine").PlantSnapshot;
       };
       if (!res.ok) {
         toast(json.error || "Xác nhận E-STOP thất bại.", "warning");
         return;
+      }
+      if (json.snapshot) {
+        pushSnapshot(json.snapshot);
       }
       setEStopActive(Boolean(json.snapshot?.eStopActive));
       setEStopModalOpen(false);
@@ -425,6 +433,28 @@ export function ScadaShell({
                 <Badge suppressHydrationWarning variant="outline" className="text-[10px] font-mono hidden sm:inline-flex">
                   {shiftInfo.shiftName}
                 </Badge>
+                {streamStatus === "LIVE" ? (
+                  <Badge variant="success" className="text-[10px] hidden sm:inline-flex">
+                    <Wifi className="h-3 w-3" />
+                    Realtime LIVE
+                  </Badge>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={reconnectNow}
+                    title="Bấm để kết nối lại luồng Telemetry SSE"
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 text-[10px] font-bold text-rose-500 hover:bg-rose-500/25 cursor-pointer"
+                  >
+                    {streamStatus === "DISCONNECTED" ? (
+                      <WifiOff className="h-3 w-3" />
+                    ) : (
+                      <RefreshCw className="h-3 w-3 animate-spin" />
+                    )}
+                    {streamStatus === "DISCONNECTED"
+                      ? "Mất kết nối • Thử lại"
+                      : "Đang kết nối lại..."}
+                  </button>
+                )}
               </div>
               <p className="text-xs text-muted-foreground truncate">
                 {session.department} • Thẻ: {session.badgeCode}

@@ -10,8 +10,6 @@ import {
   Thermometer,
   Clock,
   Blocks,
-  AlertTriangle,
-  RotateCcw,
   ArrowLeft,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -54,8 +52,6 @@ interface PassportData {
 }
 
 export function TracePassportClient({ initial }: { initial: PassportData }) {
-  const [data, setData] = React.useState(initial);
-  const [busy, setBusy] = React.useState(false);
   const [liveTraceUrl, setLiveTraceUrl] = React.useState(initial.traceUrl);
   const [liveQrSvg, setLiveQrSvg] = React.useState(initial.qrSvg);
 
@@ -65,7 +61,7 @@ export function TracePassportClient({ initial }: { initial: PassportData }) {
         ? window.location.origin
         : "";
     if (!origin) return;
-    const nextUrl = `${origin}/trace/${data.batch.id}`;
+    const nextUrl = `${origin}/trace/${initial.batch.id}`;
     setLiveTraceUrl(nextUrl);
     let cancelled = false;
     void QRCode.toString(nextUrl, {
@@ -84,27 +80,9 @@ export function TracePassportClient({ initial }: { initial: PassportData }) {
     return () => {
       cancelled = true;
     };
-  }, [data.batch.id]);
+  }, [initial.batch.id]);
 
-  async function runTamperDemo(action: "TAMPER" | "RESTORE") {
-    if (!data.block) return;
-    setBusy(true);
-    try {
-      await fetch("/api/blockchain/tamper-test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ blockId: data.block.id, action }),
-      });
-      const res = await fetch(`/api/trace/${data.batch.id}`);
-      if (res.ok) {
-        setData((await res.json()) as PassportData);
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const { batch, block, verified, carbonKgPerBatch } = data;
+  const { batch, block, verified, carbonKgPerBatch } = initial;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 py-8 px-4 sm:px-6">
@@ -157,33 +135,9 @@ export function TracePassportClient({ initial }: { initial: PassportData }) {
             </div>
           </div>
 
-          {block && (
-            <div className="shrink-0">
-              {verified ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => void runTamperDemo("TAMPER")}
-                  className="text-amber-400 border border-amber-500/40"
-                >
-                  <AlertTriangle className="h-4 w-4" />
-                  Giả lập sửa trộm DB
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void runTamperDemo("RESTORE")}
-                  className="border-emerald-500 text-emerald-400"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  Khôi phục Block hợp lệ
-                </Button>
-              )}
-            </div>
-          )}
+          <Badge variant={verified ? "success" : "destructive"} className="shrink-0">
+            Cổng Tra cứu Công khai (Read-Only)
+          </Badge>
         </div>
 
         {/* Main Passport Card + Real Scannable QR Code */}

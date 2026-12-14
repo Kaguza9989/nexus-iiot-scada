@@ -17,11 +17,29 @@ export interface SessionPayload {
   badgeCode: string;
 }
 
+const globalForJwt = globalThis as unknown as {
+  __nexusDevJwtSecret?: Uint8Array;
+};
+
 function getJwtSecretKey(): Uint8Array {
-  const secret =
-    process.env.JWT_SECRET ||
-    "nexus-scada-iiot-2026-ot-it-production-secret-key";
-  return new TextEncoder().encode(secret);
+  const envSecret = process.env.JWT_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return new TextEncoder().encode(envSecret);
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "JWT_SECRET environment variable must be configured with at least 16 characters in production."
+    );
+  }
+  if (!globalForJwt.__nexusDevJwtSecret) {
+    const bytes = new Uint8Array(32);
+    globalThis.crypto.getRandomValues(bytes);
+    globalForJwt.__nexusDevJwtSecret = bytes;
+    console.warn(
+      "[NEXUS_AUTH] JWT_SECRET not set; using ephemeral development secret for this process."
+    );
+  }
+  return globalForJwt.__nexusDevJwtSecret;
 }
 
 export async function signJwt(payload: SessionPayload): Promise<string> {
