@@ -30,12 +30,24 @@ export interface UiAction {
   toggleSound?: boolean;
 }
 
+export interface PendingAriaConfirmation {
+  id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  title: string;
+  deviceLabel: string;
+  actionLabel: string;
+  consequence: string;
+  severity: "WARNING" | "CRITICAL";
+}
+
 export interface CopilotReply {
   answer: string;
   engine: "ARIA_LIVE_LLM" | "ARIA_OFFLINE_ENGINE";
   model?: string;
   generatedAt: string;
   executedActions?: ExecutedAction[];
+  pendingConfirmations?: PendingAriaConfirmation[];
   uiActions?: UiAction[];
 }
 
@@ -676,12 +688,104 @@ function isReadOnlyAriaCall(
   return false;
 }
 
+function detectDangerousAriaTool(
+  toolName: string,
+  args: Record<string, unknown>
+): PendingAriaConfirmation | null {
+  const id = `aria-confirm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  if (toolName === "trigger_estop" && args.action !== "RESET") {
+    return {
+      id,
+      tool: toolName,
+      args,
+      title: "Xác nhận Kích hoạt E-STOP Toàn Phân khu A",
+      deviceLabel: "ZONE_A_ALL (MTR-01, PMP-01, VLV-01)",
+      actionLabel: "Kích hoạt Dừng Khẩn Cấp (E-STOP)",
+      consequence:
+        "Sẽ ngắt toàn bộ rơ-le động cơ/bơm Phân khu A, mở Van xả áp 100% và hủy mẻ MES đang chạy.",
+      severity: "CRITICAL",
+    };
+  }
+  if (toolName === "trigger_fault_test" && args.faultType !== "CLEAR_FAULTS") {
+    return {
+      id,
+      tool: toolName,
+      args,
+      title: "Xác nhận Diễn tập Sự cố FAT/SAT",
+      deviceLabel: String(args.faultType || "SCENARIO"),
+      actionLabel: `Kích hoạt sự cố ${String(args.faultType)}`,
+      consequence:
+        "Có thể kích hoạt Auto-Interlock ngắt tải khẩn cấp, bật còi báo động và tạo phiếu bảo trì CMMS.",
+      severity: "CRITICAL",
+    };
+  }
+  if (toolName === "set_device_loto" && Boolean(args.lotoLocked)) {
+    const dev = String(args.deviceCode || "ALL");
+    return {
+      id,
+      tool: toolName,
+      args,
+      title: `Xác nhận Khóa An toàn LOTO (${dev})`,
+      deviceLabel: dev,
+      actionLabel: `Áp dụng Khóa LOTO trên ${dev}`,
+      consequence:
+        "Thiết bị sẽ bị ngắt tải ngay và chặn mọi lệnh bật máy từ xa / MES cho đến khi Kỹ sư gỡ thẻ LOTO.",
+      severity: "WARNING",
+    };
+  }
+  if (toolName === "control_device") {
+    const dev = String(args.deviceCode || "");
+    if (args.powerOn === false && (dev === "MTR-01" || dev === "PMP-01")) {
+      return {
+        id,
+        tool: toolName,
+        args,
+        title: `Xác nhận Tắt ${dev}`,
+        deviceLabel: dev,
+        actionLabel: `Ngắt nguồn ${dev}`,
+        consequence:
+          "Sẽ dừng truyền động hoặc bơm thanh trùng ngay lập tức, ảnh hưởng lưu lượng và áp suất dây chuyền.",
+        severity: "WARNING",
+      };
+    }
+    if (dev === "MTR-01" && typeof args.frequencyHz === "number" && args.frequencyHz >= 52) {
+      return {
+        id,
+        tool: toolName,
+        args,
+        title: "Xác nhận Chạy Tần số Cao (>= 52 Hz)",
+        deviceLabel: "MTR-01",
+        actionLabel: `Đặt biến tần ${args.frequencyHz} Hz`,
+        consequence:
+          "Chạy tải cao làm tăng dòng điện, độ rung vòng bi và nhiệt độ cuộn dây nhanh.",
+        severity: "WARNING",
+      };
+    }
+    if (dev === "VLV-01" && typeof args.valvePercent === "number" && args.valvePercent <= 15) {
+      return {
+        id,
+        tool: toolName,
+        args,
+        title: "Xác nhận Đóng Van Giải nhiệt <= 15%",
+        deviceLabel: "VLV-01",
+        actionLabel: `Đặt độ mở van ${args.valvePercent}%`,
+        consequence:
+          "Giảm lưu lượng nước làm mát có thể làm nhiệt độ động cơ MTR-01 tăng cao.",
+        severity: "WARNING",
+      };
+    }
+  }
+  return null;
+}
+
 async function executeAriaTool(
   call: OpenAiToolCall,
   actor: SessionPayload | undefined,
-  ipAddress: string
+  ipAddress: string,
+  allowDangerous = false
 ): Promise<{
   action: ExecutedAction;
+  pendingConfirmation?: PendingAriaConfirmation;
   uiAction?: UiAction;
   rawResult: Record<string, unknown>;
 }> {
@@ -746,6 +850,27 @@ async function executeAriaTool(
       },
       rawResult: { ok: false, error: errorMsg },
     };
+  }
+
+  if (!allowDangerous) {
+    const dangerous = detectDangerousAriaTool(toolName, args);
+    if (dangerous) {
+      return {
+        action: {
+          tool: toolName,
+          label: `Chờ xác nhận: ${dangerous.actionLabel}`,
+          ok: false,
+          detail: `${dangerous.title} — Cần người vận hành xác nhận trước khi thực thi.`,
+        },
+        pendingConfirmation: dangerous,
+        rawResult: {
+          ok: false,
+          requiresUserConfirmation: true,
+          message:
+            "Thao tác này thuộc nhóm lệnh nguy hiểm, không thể tự thực thi. Đã tạo yêu cầu chờ người vận hành nhấn xác nhận trên giao diện.",
+        },
+      };
+    }
   }
 
   try {
@@ -1816,6 +1941,7 @@ async function tryExecuteOfflineCommand(
 ): Promise<{
   answer: string;
   executedActions: ExecutedAction[];
+  pendingConfirmations: PendingAriaConfirmation[];
   uiActions: UiAction[];
 } | null> {
   const q = message.toLowerCase();
@@ -1857,7 +1983,8 @@ async function tryExecuteOfflineCommand(
     });
   } else if (/(chuyển|mở|vào).*trang/i.test(q)) {
     let nav: string | undefined;
-    if (/cảnh báo|isa|luật/i.test(q)) nav = "/rules";
+    if (/môi trường|qcvn|pm2\.5|khí thải/i.test(q)) nav = "/environment";
+    else if (/cảnh báo|isa|luật/i.test(q)) nav = "/rules";
     else if (/chuỗi khối|blockchain|qr/i.test(q)) nav = "/blockchain";
     else if (/bảo trì|cmms|phiếu/i.test(q)) nav = "/cmms";
     else if (/điện|năng lượng|ems/i.test(q)) nav = "/ems";
@@ -1875,6 +2002,7 @@ async function tryExecuteOfflineCommand(
   if (calls.length === 0) return null;
 
   const executedActions: ExecutedAction[] = [];
+  const pendingConfirmations: PendingAriaConfirmation[] = [];
   const uiActions: UiAction[] = [];
   for (let i = 0; i < calls.length; i++) {
     const c = calls[i]!;
@@ -1888,14 +2016,16 @@ async function tryExecuteOfflineCommand(
       ipAddress
     );
     executedActions.push(res.action);
+    if (res.pendingConfirmation) pendingConfirmations.push(res.pendingConfirmation);
     if (res.uiAction) uiActions.push(res.uiAction);
   }
 
   return {
     answer: executedActions
-      .map((a) => `- **${a.ok ? "Đã thực thi" : "Không thành công"}:** ${a.detail}`)
+      .map((a) => `- **${a.ok ? "Đã thực thi" : "Cần xác nhận / Từ chối"}:** ${a.detail}`)
       .join("\n"),
     executedActions,
+    pendingConfirmations,
     uiActions,
   };
 }
@@ -1904,16 +2034,43 @@ export async function askIndustrialCopilot(params: {
   message: string;
   apiKey?: string;
   previousInteractionId?: string;
+  confirmedAction?: { tool: string; args: Record<string, unknown> };
   history?: ChatTurn[];
   actor?: SessionPayload;
   ipAddress?: string;
 }): Promise<CopilotReply> {
+  const ip = params.ipAddress || "127.0.0.1";
+
+  if (params.confirmedAction) {
+    const res = await executeAriaTool(
+      {
+        id: `confirmed-${Date.now()}`,
+        type: "function",
+        function: {
+          name: params.confirmedAction.tool,
+          arguments: JSON.stringify(params.confirmedAction.args),
+        },
+      },
+      params.actor,
+      ip,
+      true
+    );
+    return {
+      answer: res.action.ok
+        ? `Đã thực thi theo xác nhận của bạn: **${res.action.detail}**`
+        : `Không thể thực thi: ${res.action.detail}`,
+      engine: "ARIA_LIVE_LLM",
+      generatedAt: new Date().toISOString(),
+      executedActions: [res.action],
+      ...(res.uiAction ? { uiActions: [res.uiAction] } : {}),
+    };
+  }
+
   const initialCtxJson = await buildLivePlantContext();
   const key =
     params.apiKey?.trim() ||
     process.env.AI_API_KEY?.trim() ||
     process.env.GEMINI_API_KEY?.trim();
-  const ip = params.ipAddress || "127.0.0.1";
 
   if (key) {
     try {
@@ -1926,6 +2083,7 @@ export async function askIndustrialCopilot(params: {
       }));
 
       const executedActions: ExecutedAction[] = [];
+      const pendingConfirmations: PendingAriaConfirmation[] = [];
       const uiActions: UiAction[] = [];
       const convoMessages: Array<Record<string, unknown>> = [
         ...recentHistory,
@@ -1982,6 +2140,9 @@ export async function askIndustrialCopilot(params: {
           for (const tc of toolCalls) {
             const outcome = await executeAriaTool(tc, params.actor, ip);
             executedActions.push(outcome.action);
+            if (outcome.pendingConfirmation) {
+              pendingConfirmations.push(outcome.pendingConfirmation);
+            }
             if (outcome.uiAction) {
               uiActions.push(outcome.uiAction);
             }
@@ -2010,15 +2171,16 @@ export async function askIndustrialCopilot(params: {
             model,
             generatedAt: new Date().toISOString(),
             ...(executedActions.length > 0 ? { executedActions } : {}),
+            ...(pendingConfirmations.length > 0 ? { pendingConfirmations } : {}),
             ...(uiActions.length > 0 ? { uiActions } : {}),
           };
         }
         break;
       }
 
-      if (executedActions.length > 0) {
+      if (executedActions.length > 0 || pendingConfirmations.length > 0) {
         const fallbackSummary = executedActions
-          .map((a) => `- **${a.ok ? "Đã thực thi" : "Không thành công"}:** ${a.detail}`)
+          .map((a) => `- **${a.ok ? "Đã thực thi" : "Chờ xác nhận / Từ chối"}:** ${a.detail}`)
           .join("\n");
         return {
           answer: fallbackSummary,
@@ -2026,6 +2188,7 @@ export async function askIndustrialCopilot(params: {
           model,
           generatedAt: new Date().toISOString(),
           executedActions,
+          ...(pendingConfirmations.length > 0 ? { pendingConfirmations } : {}),
           ...(uiActions.length > 0 ? { uiActions } : {}),
         };
       }
@@ -2045,6 +2208,9 @@ export async function askIndustrialCopilot(params: {
       engine: "ARIA_OFFLINE_ENGINE",
       generatedAt: new Date().toISOString(),
       executedActions: offlineExec.executedActions,
+      ...(offlineExec.pendingConfirmations.length > 0
+        ? { pendingConfirmations: offlineExec.pendingConfirmations }
+        : {}),
       ...(offlineExec.uiActions.length > 0
         ? { uiActions: offlineExec.uiActions }
         : {}),

@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle, useToast } from "@/components/providers";
+import { LangToggle } from "@/components/i18n-context";
 
 const SHIFT_ACCOUNTS = [
   {
@@ -111,7 +112,10 @@ export default function LoginPage() {
           </div>
           <span className="font-extrabold text-lg">NEXUS SCADA</span>
         </Link>
-        <ThemeToggle />
+        <div className="flex items-center gap-2">
+          <LangToggle />
+          <ThemeToggle />
+        </div>
       </header>
 
       <main className="flex-1 flex items-center justify-center p-4 sm:p-8">

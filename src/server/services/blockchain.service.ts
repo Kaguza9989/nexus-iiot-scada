@@ -3,10 +3,12 @@ import { resolveRequestOrigin } from "@/lib/app-url";
 import { prisma } from "@/lib/prisma";
 import {
   computeBlockHash,
+  computeEnvLedgerHash,
   computeMerkleRoot,
   computeValidatorSignature,
   sha256Hex,
 } from "@/lib/crypto-hash";
+import { findRecipe } from "@/lib/recipes";
 import { appendSignedAuditLog } from "@/server/services/ledger.service";
 
 const globalForBlockchain = globalThis as unknown as {
@@ -250,6 +252,50 @@ export async function getTracePassport(
     },
   });
 
+  const envRows = await prisma.environmentalLedger.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 5,
+  });
+
+  const envReadings = envRows.map((row) => {
+    const recomputed = computeEnvLedgerHash(
+      row.prevHash,
+      {
+        stationCode: row.stationCode,
+        phLevel: row.phLevel,
+        wastewaterFlowLpm: row.wastewaterFlowLpm,
+        pm25UgM3: row.pm25UgM3,
+        coPpm: row.coPpm,
+        nh3Ppm: row.nh3Ppm,
+        qcvnCompliant: row.qcvnCompliant,
+      },
+      row.sealedAtIso
+    );
+    return {
+      id: row.id,
+      stationCode: row.stationCode,
+      phLevel: row.phLevel,
+      wastewaterFlowLpm: row.wastewaterFlowLpm,
+      pm25UgM3: row.pm25UgM3,
+      coPpm: row.coPpm,
+      nh3Ppm: row.nh3Ppm,
+      qcvnCompliant: row.qcvnCompliant,
+      prevHash: row.prevHash,
+      currentHash: row.currentHash,
+      sealedAtIso: row.sealedAtIso,
+      hashIntact: row.currentHash === recomputed,
+    };
+  });
+
+  const recipe = findRecipe(batch.recipeKey);
+  const journeyStages =
+    recipe?.stages.map((st, idx) => ({
+      index: idx + 1,
+      name: st.name,
+      description: st.description,
+      completed: batch.status === "COMPLETED" || idx <= batch.currentStageIndex,
+    })) ?? [];
+
   return {
     batch,
     block: blockInspect,
@@ -258,5 +304,7 @@ export async function getTracePassport(
     traceUrl,
     qrSvg,
     carbonKgPerBatch: blockInspect?.carbonKgPerBatch ?? Number((batch.volumeLiters * 0.018).toFixed(2)),
+    journeyStages,
+    envReadings,
   };
 }

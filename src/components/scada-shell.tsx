@@ -19,7 +19,6 @@ import {
   Zap,
   FlaskConical,
   Wrench,
-  BrainCircuit,
   OctagonAlert,
   RotateCcw,
   CheckCircle2,
@@ -33,11 +32,18 @@ import {
   Wifi,
   WifiOff,
   RefreshCw,
+  ChevronDown,
+  ChevronRight,
+  SlidersHorizontal,
+  BrainCircuit,
+  TrendingUp,
+  QrCode,
 } from "lucide-react";
 import type { SessionPayload } from "@/lib/auth";
 import { getCurrentShiftInfo, ROLE_LABELS } from "@/lib/utils";
 import { IndustrialAudio } from "@/lib/alarm-sound";
 import { ThemeToggle, useToast } from "@/components/providers";
+import { LangToggle, useLanguage } from "@/components/i18n-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,60 +53,126 @@ import { CommandPalette } from "@/components/scada/command-palette";
 import { CopilotWidget } from "@/components/scada/copilot-widget";
 import { useTelemetryStream } from "@/components/scada/telemetry-stream-context";
 
-const NAV_ITEMS = [
+interface NavItemDef {
+  href?: string;
+  actionEvent?: string;
+  vi: string;
+  en: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const CORE_NAV_GROUPS: Array<{
+  id: string;
+  viTitle: string;
+  enTitle: string;
+  items: NavItemDef[];
+}> = [
   {
-    href: "/scada",
-    label: "Trung tâm SCADA & Digital Twin",
-    icon: Gauge,
+    id: "aiot",
+    viTitle: "1. AIoT & Điều khiển",
+    enTitle: "1. AIoT & Control",
+    items: [
+      {
+        href: "/environment",
+        vi: "Giám sát Môi trường & QCVN",
+        en: "Environment & QCVN",
+        icon: ThermometerSun,
+      },
+      {
+        href: "/scada",
+        vi: "SCADA & Digital Twin IIoT",
+        en: "SCADA & Digital Twin",
+        icon: Gauge,
+      },
+      {
+        href: "/rules",
+        vi: "Cảnh báo ISA-18.2 & Luật",
+        en: "ISA-18.2 Alarms & Rules",
+        icon: BellRing,
+      },
+    ],
   },
   {
-    href: "/environment",
-    label: "Giám sát Môi trường & QCVN",
-    icon: ThermometerSun,
+    id: "ai",
+    viTitle: "2. AI Ứng dụng",
+    enTitle: "2. Applied AI",
+    items: [
+      {
+        href: "/vision",
+        vi: "Giám sát Thị giác AI",
+        en: "AI Computer Vision",
+        icon: ScanEye,
+      },
+      {
+        href: "/environment#ai-anomaly",
+        vi: "Bất thường & Dự báo AI",
+        en: "AI Anomaly & Forecast",
+        icon: TrendingUp,
+      },
+      {
+        actionEvent: "nexus-open-aria",
+        vi: "Trợ lý Kỹ thuật ARIA",
+        en: "ARIA Technical Assistant",
+        icon: BrainCircuit,
+      },
+    ],
   },
+  {
+    id: "blockchain",
+    viTitle: "3. Blockchain & Truy xuất",
+    enTitle: "3. Blockchain & Trace",
+    items: [
+      {
+        href: "/blockchain",
+        vi: "Chuỗi khối Nexus Chain",
+        en: "Nexus Blockchain",
+        icon: Blocks,
+      },
+      {
+        href: "/trace/VSIP-2026-001",
+        vi: "Truy xuất QR Công khai",
+        en: "Public QR Passport",
+        icon: QrCode,
+      },
+    ],
+  },
+];
+
+const EXTENDED_NAV_ITEMS = [
   {
     href: "/mes",
-    label: "Sản xuất & HACCP (MES)",
+    vi: "Sản xuất & HACCP (MES)",
+    en: "Production & HACCP (MES)",
     icon: FlaskConical,
   },
   {
     href: "/ems",
-    label: "Năng lượng & Carbon (EMS)",
+    vi: "Năng lượng & Carbon (EMS)",
+    en: "Energy & Carbon (EMS)",
     icon: Zap,
   },
   {
     href: "/analytics",
-    label: "Telemetry & OEE",
+    vi: "Telemetry & OEE",
+    en: "Telemetry & OEE",
     icon: Activity,
   },
   {
     href: "/cmms",
-    label: "Bảo trì Thiết bị (CMMS)",
+    vi: "Bảo trì Thiết bị (CMMS)",
+    en: "Maintenance (CMMS)",
     icon: Wrench,
   },
   {
-    href: "/rules",
-    label: "Cảnh báo ISA-18.2 & Luật",
-    icon: BellRing,
-  },
-  {
-    href: "/vision",
-    label: "Giám sát Thị giác AI",
-    icon: ScanEye,
-  },
-  {
-    href: "/blockchain",
-    label: "Chuỗi khối & Truy xuất QR",
-    icon: Blocks,
-  },
-  {
     href: "/audit",
-    label: "Nhật ký SOE & Báo cáo ESG",
+    vi: "Nhật ký SOE & Báo cáo ESG",
+    en: "SOE Audit & ESG Report",
     icon: ClipboardCheck,
   },
   {
     href: "/hardware",
-    label: "Không gian Dữ liệu & Cổng Edge",
+    vi: "Phần cứng & Edge (/hardware)",
+    en: "Hardware & Edge (/hardware)",
     icon: Cpu,
   },
 ];
@@ -115,13 +187,19 @@ export function ScadaShell({
   const pathname = usePathname();
   const router = useRouter();
   const { toast } = useToast();
+  const { t } = useLanguage();
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [soundOn, setSoundOn] = React.useState(true);
   const [clock, setClock] = React.useState("");
+  const isOnExtendedRoute = EXTENDED_NAV_ITEMS.some(
+    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
+  );
+  const [extendedOpen, setExtendedOpen] = React.useState(isOnExtendedRoute);
+  const [toolsOpen, setToolsOpen] = React.useState(false);
+  const toolsRef = React.useRef<HTMLDivElement | null>(null);
 
-  // Global Topbar E-STOP + ARIA Assistant + AI Advisor + Shift Handover + Palette/Wallboard state
+  // Global Topbar E-STOP + AI Advisor + Shift Handover + Palette/Wallboard state
   const [advisorOpen, setAdvisorOpen] = React.useState(false);
-  const [ariaOpen, setAriaOpen] = React.useState(false);
   const [shiftOpen, setShiftOpen] = React.useState(false);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [wallboardMode, setWallboardMode] = React.useState(false);
@@ -143,6 +221,32 @@ export function ScadaShell({
     session.role === "PLANT_DIRECTOR" || session.role === "CONTROL_ENGINEER";
 
   React.useEffect(() => {
+    if (isOnExtendedRoute) {
+      setExtendedOpen(true);
+    }
+  }, [isOnExtendedRoute]);
+
+  React.useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
+        setToolsOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setToolsOpen(false);
+        setEStopModalOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, []);
+
+  React.useEffect(() => {
     const updateClock = () => {
       setClock(
         new Date().toLocaleTimeString("vi-VN", {
@@ -158,10 +262,62 @@ export function ScadaShell({
   }, []);
 
   React.useEffect(() => {
+    if (isOnExtendedRoute) {
+      setExtendedOpen(true);
+    }
+  }, [isOnExtendedRoute]);
+
+  React.useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
+        setToolsOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setToolsOpen(false);
+        setEStopModalOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, []);
+
+  React.useEffect(() => {
     if (liveSnapshot?.eStopActive !== undefined) {
       setEStopActive(liveSnapshot.eStopActive);
     }
   }, [liveSnapshot?.eStopActive]);
+
+  React.useEffect(() => {
+    if (isOnExtendedRoute) {
+      setExtendedOpen(true);
+    }
+  }, [isOnExtendedRoute]);
+
+  React.useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
+        setToolsOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setToolsOpen(false);
+        setEStopModalOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, []);
 
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -307,10 +463,10 @@ export function ScadaShell({
               <div className="flex items-center gap-1.5">
                 <span className="font-extrabold text-base tracking-tight">NEXUS SCADA</span>
                 <Badge variant="default" className="text-[9px] px-1.5 py-0">
-                  ENTERPRISE
+                  BẢNG D
                 </Badge>
               </div>
-              <p className="text-[11px] text-muted-foreground">IIoT • MES • EMS • CMMS</p>
+              <p className="text-[11px] text-muted-foreground">AI • Blockchain • AIoT</p>
             </div>
           </Link>
           <button
@@ -339,30 +495,101 @@ export function ScadaShell({
           </div>
         </div>
 
-        {/* Navigation */}
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          <p className="px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-            Phân hệ Enterprise IIoT
-          </p>
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
-                  active
-                    ? "bg-primary text-primary-foreground shadow-md shadow-primary/20 font-bold"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </Link>
-            );
-          })}
+        {/* Navigation: 3 Core Bảng D Groups + Collapsed Extended Group */}
+        <nav aria-label="Điều hướng phân hệ SCADA" className="flex-1 px-3 py-4 space-y-4 overflow-y-auto">
+          {CORE_NAV_GROUPS.map((group) => (
+            <div key={group.id} className="space-y-1">
+              <p className="px-3 pb-1 text-[11px] font-extrabold uppercase tracking-wider text-primary">
+                {t(group.viTitle, group.enTitle)}
+              </p>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const label = t(item.vi, item.en);
+                if (item.actionEvent) {
+                  return (
+                    <button
+                      key={item.actionEvent}
+                      type="button"
+                      title={label}
+                      aria-label={label}
+                      onClick={() => {
+                        setMobileOpen(false);
+                        window.dispatchEvent(new CustomEvent(item.actionEvent!));
+                      }}
+                      className="w-full text-left flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-all cursor-pointer"
+                    >
+                      <Icon className="h-4 w-4 shrink-0 text-primary" />
+                      <span className="leading-snug">{label}</span>
+                    </button>
+                  );
+                }
+
+                const href = item.href!;
+                const baseHref = href.split("#")[0] || href;
+                const active =
+                  !href.includes("#") &&
+                  (pathname === baseHref || pathname.startsWith(`${baseHref}/`));
+
+                return (
+                  <Link
+                    key={href}
+                    href={href}
+                    title={label}
+                    aria-label={label}
+                    onClick={() => setMobileOpen(false)}
+                    className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                      active
+                        ? "bg-primary text-primary-foreground shadow-md shadow-primary/20 font-bold"
+                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="leading-snug">{label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
+
+          <div className="space-y-1 pt-2 border-t">
+            <button
+              type="button"
+              onClick={() => setExtendedOpen((prev) => !prev)}
+              aria-expanded={extendedOpen}
+              className="w-full px-3 py-1.5 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground cursor-pointer rounded-lg hover:bg-accent/50"
+            >
+              <span>{t("Mở rộng", "Extended")}</span>
+              {extendedOpen ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            {extendedOpen &&
+              EXTENDED_NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const label = t(item.vi, item.en);
+                const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    title={label}
+                    aria-label={label}
+                    onClick={() => setMobileOpen(false)}
+                    className={`flex items-center gap-3 px-3.5 py-2 rounded-xl text-[13px] font-medium transition-all ${
+                      active
+                        ? "bg-primary text-primary-foreground shadow-md shadow-primary/20 font-bold"
+                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="leading-snug">{label}</span>
+                  </Link>
+                );
+              })}
+          </div>
         </nav>
 
         {/* OT Security Badge */}
@@ -462,58 +689,109 @@ export function ScadaShell({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap justify-end">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setPaletteOpen(true)}
-              className="border-slate-700/80 bg-muted/40 hover:bg-accent text-xs font-semibold"
-              title="Hộp lệnh điều khiển nhanh (Ctrl+K)"
-            >
-              <Search className="h-3.5 w-3.5 text-cyan-400" />
-              <span className="hidden lg:inline">Tìm lệnh</span>
-              <kbd className="hidden xl:inline-block px-1.5 py-0.5 text-[10px] font-mono rounded bg-background border">
-                Ctrl+K
-              </kbd>
-            </Button>
+          <div className="flex items-center gap-2 justify-end shrink-0">
+            {/* Compact Utilities Dropdown (Tìm lệnh, Wallboard, Bàn giao ca, Âm thanh) */}
+            <div ref={toolsRef} className="relative">
+              <Button
+                size="sm"
+                variant="outline"
+                aria-expanded={toolsOpen}
+                aria-haspopup="menu"
+                aria-label={t("Tiện ích vận hành", "Operations Utilities")}
+                onClick={() => setToolsOpen((prev) => !prev)}
+                className="text-xs font-semibold gap-1.5"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
+                <span className="hidden md:inline">{t("Tiện ích", "Utilities")}</span>
+                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+              </Button>
 
-            <Button
-              size="sm"
-              variant={wallboardMode ? "default" : "outline"}
-              onClick={toggleWallboardMode}
-              title="Chế độ Trình chiếu Màn hình lớn (Wallboard)"
-              className="text-xs font-bold"
-            >
-              {wallboardMode ? (
-                <Minimize2 className="h-3.5 w-3.5" />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5 text-cyan-400" />
+              {toolsOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-2 w-60 rounded-2xl border bg-card text-card-foreground shadow-2xl p-1.5 space-y-1 z-50"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsOpen(false);
+                      setPaletteOpen(true);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold hover:bg-accent cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Search className="h-3.5 w-3.5 text-primary" />
+                      {t("Tìm lệnh nhanh", "Command Palette")}
+                    </span>
+                    <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-muted border">
+                      Ctrl+K
+                    </kbd>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsOpen(false);
+                      toggleWallboardMode();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold hover:bg-accent cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      {wallboardMode ? (
+                        <Minimize2 className="h-3.5 w-3.5 text-primary" />
+                      ) : (
+                        <Maximize2 className="h-3.5 w-3.5 text-primary" />
+                      )}
+                      {wallboardMode
+                        ? t("Thoát Wallboard", "Exit Wallboard")
+                        : t("Trình chiếu Wallboard", "Wallboard Mode")}
+                    </span>
+                    <span className="text-[10px] font-mono text-muted-foreground">F11</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsOpen(false);
+                      setShiftOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold hover:bg-accent cursor-pointer text-left"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-primary" />
+                    {t("Bàn giao Ca trực", "Shift Handover")}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      toggleSound();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold hover:bg-accent cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      {soundOn ? (
+                        <Volume2 className="h-3.5 w-3.5 text-primary" />
+                      ) : (
+                        <VolumeX className="h-3.5 w-3.5 text-muted-foreground" />
+                      )}
+                      {t("Còi cảnh báo OT", "Alarm Sound")}
+                    </span>
+                    <Badge variant={soundOn ? "success" : "secondary"} className="text-[9px]">
+                      {soundOn ? "ON" : "OFF"}
+                    </Badge>
+                  </button>
+                </div>
               )}
-              <span className="hidden xl:inline">
-                {wallboardMode ? "Thoát Wallboard" : "Wallboard (F11)"}
-              </span>
-            </Button>
+            </div>
 
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setShiftOpen(true)}
-              className="border-cyan-500/40 bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 font-bold"
-            >
-              <Clock className="h-4 w-4" />
-              <span className="hidden md:inline">Bàn giao Ca trực</span>
-            </Button>
+            <LangToggle />
+            <ThemeToggle />
 
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setAriaOpen(true)}
-              className="border-indigo-500/40 bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 font-bold"
-            >
-              <BrainCircuit className="h-4 w-4" />
-              <span className="hidden md:inline">Trợ lý Kỹ thuật ARIA</span>
-            </Button>
-
+            {/* Prominent Global E-STOP */}
             {eStopActive ? (
               <Button
                 size="sm"
@@ -523,7 +801,7 @@ export function ScadaShell({
                 className="border-emerald-500 text-emerald-500 font-bold"
               >
                 <RotateCcw className="h-4 w-4" />
-                Reset E-STOP
+                {t("Reset E-STOP", "Reset E-STOP")}
               </Button>
             ) : (
               <Button
@@ -534,24 +812,10 @@ export function ScadaShell({
                 className="font-extrabold shadow-md shadow-rose-600/30"
               >
                 <OctagonAlert className="h-4 w-4" />
-                <span className="hidden sm:inline">E-STOP (DỪNG KHẨN CẤP)</span>
+                <span className="hidden sm:inline">E-STOP ({t("DỪNG KHẨN", "EMERGENCY")})</span>
                 <span className="sm:hidden">E-STOP</span>
               </Button>
             )}
-
-            <button
-              type="button"
-              onClick={toggleSound}
-              title={soundOn ? "Tắt còi cảnh báo" : "Bật còi cảnh báo"}
-              className="h-8 px-2.5 rounded-lg border bg-background hover:bg-accent flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
-            >
-              {soundOn ? (
-                <Volume2 className="h-4 w-4 text-cyan-500" />
-              ) : (
-                <VolumeX className="h-4 w-4 text-muted-foreground" />
-              )}
-            </button>
-            <ThemeToggle />
           </div>
         </header>
 
@@ -586,16 +850,21 @@ export function ScadaShell({
         onToggleWallboard={toggleWallboardMode}
       />
 
-      <CopilotWidget open={ariaOpen} onOpenChange={setAriaOpen} />
+      <CopilotWidget />
 
       {/* Global 2-Step E-STOP Modal */}
       {eStopModalOpen && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="global-estop-title"
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+        >
           <div className="w-full max-w-md rounded-2xl border-2 border-rose-500 bg-card p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-3 text-rose-500">
               <OctagonAlert className="h-8 w-8 shrink-0" />
               <div>
-                <h3 className="text-lg font-extrabold">XÁC NHẬN DỪNG KHẨN CẤP 2 BƯỚC</h3>
+                <h3 id="global-estop-title" className="text-lg font-extrabold">XÁC NHẬN DỪNG KHẨN CẤP 2 BƯỚC</h3>
                 <p className="text-xs text-muted-foreground">
                   Lệnh E-STOP ngắt ngay toàn bộ Phân khu A tại Nhà máy VSIP-02 và mở Van xả áp 100%.
                 </p>

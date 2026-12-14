@@ -60,15 +60,33 @@ export function DeviceControlDrawer({
     }
   }, [device?.deviceCode, device?.controlState.frequencyHz, device?.controlState.valvePercent, device?.controlState.fanSpeed]);
 
+  React.useEffect(() => {
+    if (!device) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [device, onClose]);
+
   if (!device) return null;
 
   const isZoneA = device.zone === "ZONE_A";
   const isDanger = device.status === "FAULT" || device.status === "INTERLOCK_TRIPPED";
 
   return (
-    <div className="fixed inset-0 z-[75] flex justify-end bg-black/60 backdrop-blur-xs no-print">
-      <div className="w-full max-w-md bg-slate-950/95 border-l border-slate-800 h-full flex flex-col shadow-2xl">
-        <div className="p-5 border-b border-slate-800 flex items-start justify-between gap-3">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Điều khiển thiết bị ${device.deviceCode}`}
+      className="fixed inset-0 z-[75] flex justify-end bg-black/60 backdrop-blur-xs no-print"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md bg-card text-card-foreground border-l h-full flex flex-col shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="p-5 border-b flex items-start justify-between gap-3">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <Badge variant="default" className="font-mono">{device.deviceCode}</Badge>
@@ -82,12 +100,12 @@ export function DeviceControlDrawer({
                 <Badge variant="success">ESP32 LIVE</Badge>
               )}
             </div>
-            <h3 className="font-extrabold text-base mt-2 text-slate-100">{device.name}</h3>
-            <p className="text-xs text-slate-400 font-mono mt-0.5">
+            <h3 className="font-extrabold text-base mt-2">{device.name}</h3>
+            <p className="text-xs text-muted-foreground font-mono mt-0.5">
               Giao thức: {device.protocol} • Khu vực: {device.zone}
             </p>
           </div>
-          <Button size="icon" variant="ghost" onClick={onClose}>
+          <Button size="icon" variant="ghost" aria-label="Đóng bảng điều khiển thiết bị" onClick={onClose}>
             <X className="h-5 w-5" />
           </Button>
         </div>
@@ -95,19 +113,19 @@ export function DeviceControlDrawer({
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {device.lotoLocked && (
             <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3.5 text-xs space-y-1">
-              <p className="font-extrabold text-amber-400">
+              <p className="font-extrabold text-amber-500">
                 Thiết bị đang được Khóa An toàn Bảo trì LOTO
               </p>
-              <p className="text-slate-300">Lý do: {device.lotoReason || "Đang bảo trì cơ điện"}</p>
-              <p className="text-slate-400 font-mono">
+              <p className="text-foreground/80">Lý do: {device.lotoReason || "Đang bảo trì cơ điện"}</p>
+              <p className="text-muted-foreground font-mono">
                 Khóa bởi: {device.lotoLockedBy || "Kỹ sư"}
               </p>
             </div>
           )}
 
           {/* Live Metrics Matrix */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
-            <p className="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
+          <div className="rounded-2xl border bg-muted/30 p-4 space-y-2.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
               <Activity className="h-3.5 w-3.5" />
               Thông số Đo lường Thời gian thực (PV)
             </p>
@@ -115,10 +133,10 @@ export function DeviceControlDrawer({
               {Object.entries(device.metrics).map(([k, v]) => {
                 const meta = METRIC_DISPLAY[k] ?? { label: k, unit: "" };
                 return (
-                  <div key={k} className="rounded-xl border border-slate-800/90 bg-slate-950/70 p-2.5">
-                    <span className="text-[11px] text-slate-400">{meta.label}</span>
-                    <p className="text-lg font-extrabold font-mono tabular-nums text-slate-100 mt-0.5">
-                      {v} <span className="text-xs font-normal text-slate-400">{meta.unit}</span>
+                  <div key={k} className="rounded-xl border bg-background p-2.5">
+                    <span className="text-[11px] text-muted-foreground">{meta.label}</span>
+                    <p className="text-lg font-extrabold font-mono tabular-nums mt-0.5">
+                      {v} <span className="text-xs font-normal text-muted-foreground">{meta.unit}</span>
                     </p>
                   </div>
                 );
@@ -128,8 +146,8 @@ export function DeviceControlDrawer({
 
           {/* Zone A Quick Bi-Directional Controls */}
           {isZoneA && (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+            <div className="rounded-2xl border bg-muted/30 p-4 space-y-4">
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-500 flex items-center gap-1.5">
                 <Sliders className="h-3.5 w-3.5" />
                 Điều khiển Tức thì (SP / Actuator)
               </p>

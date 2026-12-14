@@ -77,8 +77,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
           </text>
           <g
             transform="translate(26, 68)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển Bồn Thanh trùng PMP-01"
+            className="cursor-pointer focus:outline-none"
             onClick={() => pump && onSelectDevice?.(pump)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && pump) {
+                e.preventDefault();
+                onSelectDevice?.(pump);
+              }
+            }}
           >
             <rect width="182" height="190" rx="14" fill="#111f36" stroke={pump?.lotoLocked ? "#f59e0b" : "#06b6d4"} strokeWidth="2" />
             <text x="91" y="34" textAnchor="middle" fill="#e2e8f0" fontSize="12" fontWeight="800">
@@ -109,8 +118,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
 
           <g
             transform="translate(24, 58)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển Động cơ MTR-01"
+            className="cursor-pointer focus:outline-none"
             onClick={() => motor && onSelectDevice?.(motor)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && motor) {
+                e.preventDefault();
+                onSelectDevice?.(motor);
+              }
+            }}
           >
             <rect width="142" height="122" rx="12" fill="#0f172a" fillOpacity="0.88" stroke={heatHot ? "#ef4444" : "#10b981"} strokeWidth="2" />
             <text x="71" y="24" textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="800">
@@ -129,8 +147,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
 
           <g
             transform="translate(178, 58)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển Van VLV-01"
+            className="cursor-pointer focus:outline-none"
             onClick={() => valve && onSelectDevice?.(valve)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && valve) {
+                e.preventDefault();
+                onSelectDevice?.(valve);
+              }
+            }}
           >
             <rect width="138" height="122" rx="12" fill="#0f172a" fillOpacity="0.88" stroke="#06b6d4" strokeWidth="2" />
             <text x="69" y="24" textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="800">
@@ -146,8 +173,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
 
           <g
             transform="translate(24, 196)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển Quạt hút FAN-01"
+            className="cursor-pointer focus:outline-none"
             onClick={() => fan && onSelectDevice?.(fan)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && fan) {
+                e.preventDefault();
+                onSelectDevice?.(fan);
+              }
+            }}
           >
             <rect width="292" height="112" rx="12" fill="#0f172a" fillOpacity="0.88" stroke={fan?.controlState.powerOn ? "#10b981" : "#475569"} strokeWidth="2" />
             <text x="146" y="28" textAnchor="middle" fill="#e2e8f0" fontSize="11" fontWeight="800">

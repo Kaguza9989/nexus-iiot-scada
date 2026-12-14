@@ -33,6 +33,8 @@ import {
 import { QCVN_THRESHOLDS } from "@/lib/utils";
 import type { PlantSnapshot } from "@/server/engine/plant-engine";
 import { useTelemetryStream } from "@/components/scada/telemetry-stream-context";
+import { DataSourceBanner } from "@/components/scada/data-source-banner";
+import { AiAnomalyForecastCard } from "@/components/ai/ai-anomaly-forecast-card";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -291,9 +293,11 @@ const RANGE_PRESETS = [
 export function EnvironmentWorkspaceClient({
   initialHistory,
   initialSnapshot,
+  canControl = false,
 }: {
   initialHistory: EnvironmentHistoryPayload;
   initialSnapshot: PlantSnapshot;
+  canControl?: boolean;
 }) {
   const { toast } = useToast();
   const { snapshot: streamSnapshot, status: streamStatus } = useTelemetryStream();
@@ -463,6 +467,9 @@ export function EnvironmentWorkspaceClient({
           </a>
         </div>
       </div>
+
+      {/* Data Source & Simulator Toggle + AIoT Flow */}
+      <DataSourceBanner snapshot={snapshot} canControl={canControl} />
 
       {/* Color-coded Realtime Sensor Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -700,6 +707,8 @@ export function EnvironmentWorkspaceClient({
           </Card>
         </>
       )}
+      {/* AI Anomaly Detection & Short-term Forecast (Core Flow) */}
+      <AiAnomalyForecastCard snapshot={snapshot} id="ai-anomaly" />
     </div>
   );
 }
