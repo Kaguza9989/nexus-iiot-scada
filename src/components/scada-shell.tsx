@@ -38,6 +38,7 @@ import {
   BrainCircuit,
   TrendingUp,
   QrCode,
+  PlayCircle,
 } from "lucide-react";
 import type { SessionPayload } from "@/lib/auth";
 import { getCurrentShiftInfo, ROLE_LABELS } from "@/lib/utils";
@@ -51,6 +52,7 @@ import { AiAdvisorDrawer } from "@/components/scada/ai-advisor-drawer";
 import { ShiftHandoverDrawer } from "@/components/scada/shift-handover-drawer";
 import { CommandPalette } from "@/components/scada/command-palette";
 import { CopilotWidget } from "@/components/scada/copilot-widget";
+import { DemoModeGuide } from "@/components/scada/demo-mode-guide";
 import { useTelemetryStream } from "@/components/scada/telemetry-stream-context";
 
 interface NavItemDef {
@@ -198,11 +200,12 @@ export function ScadaShell({
   const [toolsOpen, setToolsOpen] = React.useState(false);
   const toolsRef = React.useRef<HTMLDivElement | null>(null);
 
-  // Global Topbar E-STOP + AI Advisor + Shift Handover + Palette/Wallboard state
   const [advisorOpen, setAdvisorOpen] = React.useState(false);
   const [shiftOpen, setShiftOpen] = React.useState(false);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [demoOpen, setDemoOpen] = React.useState(false);
   const [wallboardMode, setWallboardMode] = React.useState(false);
+
   const shiftInfo = getCurrentShiftInfo();
   const {
     snapshot: liveSnapshot,
@@ -300,27 +303,31 @@ export function ScadaShell({
   }, [isOnExtendedRoute]);
 
   React.useEffect(() => {
+    router.prefetch("/environment");
+    router.prefetch("/scada");
+    router.prefetch("/vision");
+    router.prefetch("/blockchain");
+    router.prefetch("/trace/VSIP-2026-001");
+  }, [router]);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("demo") === "1") {
+      setDemoOpen(true);
+    }
+  }, []);
+
+  React.useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
         setToolsOpen(false);
       }
     };
-    const onEsc = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setToolsOpen(false);
         setEStopModalOpen(false);
       }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onEsc);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onEsc);
-    };
-  }, []);
-
-  React.useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
@@ -347,11 +354,14 @@ export function ScadaShell({
       setSoundOn(next);
       IndustrialAudio.setEnabled(next);
     };
+
+    document.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("nexus-set-wallboard", onSetWallboard);
     window.addEventListener("nexus-open-drawer", onOpenDrawer);
     window.addEventListener("nexus-set-sound", onSetSound);
     return () => {
+      document.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("nexus-set-wallboard", onSetWallboard);
       window.removeEventListener("nexus-open-drawer", onOpenDrawer);
@@ -471,6 +481,7 @@ export function ScadaShell({
           </Link>
           <button
             type="button"
+            aria-label="Đóng thanh menu"
             onClick={() => setMobileOpen(false)}
             className="lg:hidden p-1 text-muted-foreground hover:text-foreground"
           >
@@ -620,6 +631,7 @@ export function ScadaShell({
             type="button"
             onClick={handleLogout}
             title="Đăng xuất"
+            aria-label="Đăng xuất"
             className="p-2 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition cursor-pointer"
           >
             <LogOut className="h-4 w-4" />
@@ -629,11 +641,12 @@ export function ScadaShell({
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Topbar with generous height & Global E-STOP + AI Advisor */}
+        {/* Topbar with Compact Utilities + Prominent E-STOP */}
         <header className="min-h-[4.5rem] py-2.5 border-b bg-card/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
+              aria-label="Mở menu điều hướng"
               onClick={() => setMobileOpen(true)}
               className="lg:hidden p-2 rounded-lg border hover:bg-accent"
             >
@@ -642,9 +655,6 @@ export function ScadaShell({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-sm font-extrabold">NEXUS SCADA</span>
-                <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-cyan-500/40 text-cyan-400">
-                  ENTERPRISE
-                </Badge>
                 <Badge
                   variant={
                     session.role === "VIEWER"
@@ -690,6 +700,17 @@ export function ScadaShell({
           </div>
 
           <div className="flex items-center gap-2 justify-end shrink-0">
+            <Button
+              size="sm"
+              variant={demoOpen ? "default" : "outline"}
+              onClick={() => setDemoOpen((prev) => !prev)}
+              className="text-xs font-bold border-primary/40"
+              title="Mở kịch bản trình diễn Demo Mode 3–5 phút"
+            >
+              <PlayCircle className="h-3.5 w-3.5 text-primary" />
+              <span className="hidden md:inline">Demo Mode</span>
+            </Button>
+
             {/* Compact Utilities Dropdown (Tìm lệnh, Wallboard, Bàn giao ca, Âm thanh) */}
             <div ref={toolsRef} className="relative">
               <Button
@@ -767,9 +788,7 @@ export function ScadaShell({
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => {
-                      toggleSound();
-                    }}
+                    onClick={toggleSound}
                     className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold hover:bg-accent cursor-pointer text-left"
                   >
                     <span className="flex items-center gap-2">
@@ -850,7 +869,10 @@ export function ScadaShell({
         onToggleWallboard={toggleWallboardMode}
       />
 
+      {/* Single ARIA entry point (bottom-right compact icon) */}
       <CopilotWidget />
+
+      <DemoModeGuide open={demoOpen} onClose={() => setDemoOpen(false)} />
 
       {/* Global 2-Step E-STOP Modal */}
       {eStopModalOpen && (
@@ -864,7 +886,9 @@ export function ScadaShell({
             <div className="flex items-center gap-3 text-rose-500">
               <OctagonAlert className="h-8 w-8 shrink-0" />
               <div>
-                <h3 id="global-estop-title" className="text-lg font-extrabold">XÁC NHẬN DỪNG KHẨN CẤP 2 BƯỚC</h3>
+                <h3 id="global-estop-title" className="text-lg font-extrabold">
+                  XÁC NHẬN DỪNG KHẨN CẤP 2 BƯỚC
+                </h3>
                 <p className="text-xs text-muted-foreground">
                   Lệnh E-STOP ngắt ngay toàn bộ Phân khu A tại Nhà máy VSIP-02 và mở Van xả áp 100%.
                 </p>

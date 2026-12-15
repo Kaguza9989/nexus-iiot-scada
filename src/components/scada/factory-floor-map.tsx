@@ -79,7 +79,7 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
             transform="translate(26, 68)"
             role="button"
             tabIndex={0}
-            aria-label="Mở bảng điều khiển Bồn Thanh trùng PMP-01"
+            aria-label="Mở bảng điều khiển PMP-01 Bồn Thanh trùng"
             className="cursor-pointer focus:outline-none"
             onClick={() => pump && onSelectDevice?.(pump)}
             onKeyDown={(e) => {
@@ -120,7 +120,7 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
             transform="translate(24, 58)"
             role="button"
             tabIndex={0}
-            aria-label="Mở bảng điều khiển Động cơ MTR-01"
+            aria-label="Mở bảng điều khiển MTR-01 Động cơ"
             className="cursor-pointer focus:outline-none"
             onClick={() => motor && onSelectDevice?.(motor)}
             onKeyDown={(e) => {
@@ -149,7 +149,7 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
             transform="translate(178, 58)"
             role="button"
             tabIndex={0}
-            aria-label="Mở bảng điều khiển Van VLV-01"
+            aria-label="Mở bảng điều khiển VLV-01 Van PID"
             className="cursor-pointer focus:outline-none"
             onClick={() => valve && onSelectDevice?.(valve)}
             onKeyDown={(e) => {
@@ -175,7 +175,7 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
             transform="translate(24, 196)"
             role="button"
             tabIndex={0}
-            aria-label="Mở bảng điều khiển Quạt hút FAN-01"
+            aria-label="Mở bảng điều khiển FAN-01 Hệ thống Thông gió"
             className="cursor-pointer focus:outline-none"
             onClick={() => fan && onSelectDevice?.(fan)}
             onKeyDown={(e) => {
@@ -207,8 +207,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
           </text>
           <g
             transform="translate(20, 42)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển ENV-COLD Kho lạnh"
+            className="cursor-pointer focus:outline-none"
             onClick={() => cold && onSelectDevice?.(cold)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && cold) {
+                e.preventDefault();
+                onSelectDevice?.(cold);
+              }
+            }}
           >
             <rect width="295" height="98" rx="12" fill="#0f172a" fillOpacity="0.85" stroke="#3b82f6" strokeWidth="1.5" />
             <text x="147" y="26" textAnchor="middle" fill="#cbd5e1" fontSize="11" fontWeight="700">
@@ -232,8 +241,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
           </text>
           <g
             transform="translate(18, 42)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển ENV-WW Trạm Nước thải"
+            className="cursor-pointer focus:outline-none"
             onClick={() => ww && onSelectDevice?.(ww)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && ww) {
+                e.preventDefault();
+                onSelectDevice?.(ww);
+              }
+            }}
           >
             <rect width="142" height="98" rx="12" fill="#0f172a" fillOpacity="0.85" stroke="#06b6d4" strokeWidth="1.5" />
             <text x="71" y="24" textAnchor="middle" fill="#94a3b8" fontSize="10" fontWeight="700">
@@ -249,8 +267,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
 
           <g
             transform="translate(174, 42)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển ENV-GAS Cảm biến Khí và Bụi mịn"
+            className="cursor-pointer focus:outline-none"
             onClick={() => gas && onSelectDevice?.(gas)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && gas) {
+                e.preventDefault();
+                onSelectDevice?.(gas);
+              }
+            }}
           >
             <rect width="142" height="98" rx="12" fill="#0f172a" fillOpacity="0.85" stroke={gasAlert ? "#ef4444" : "#10b981"} strokeWidth="1.5" />
             <text x="71" y="24" textAnchor="middle" fill="#94a3b8" fontSize="10" fontWeight="700">

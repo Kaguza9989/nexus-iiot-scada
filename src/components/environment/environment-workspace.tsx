@@ -35,6 +35,7 @@ import type { PlantSnapshot } from "@/server/engine/plant-engine";
 import { useTelemetryStream } from "@/components/scada/telemetry-stream-context";
 import { DataSourceBanner } from "@/components/scada/data-source-banner";
 import { AiAnomalyForecastCard } from "@/components/ai/ai-anomaly-forecast-card";
+import { ConfirmActionModal } from "@/components/ui/confirm-action-modal";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -300,7 +301,7 @@ export function EnvironmentWorkspaceClient({
   canControl?: boolean;
 }) {
   const { toast } = useToast();
-  const { snapshot: streamSnapshot, status: streamStatus } = useTelemetryStream();
+  const { snapshot: streamSnapshot, status: streamStatus, pushSnapshot } = useTelemetryStream();
   const snapshot = streamSnapshot ?? initialSnapshot;
 
   const [history, setHistory] = React.useState<EnvironmentHistoryPayload>(initialHistory);
@@ -310,11 +311,54 @@ export function EnvironmentWorkspaceClient({
   const [customTo, setCustomTo] = React.useState<string>("");
   const [loading, setLoading] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [faultBusy, setFaultBusy] = React.useState(false);
+  const [confirmFaultOpen, setConfirmFaultOpen] = React.useState(false);
+
+  async function runEnvFaultAction(faultType: "TOXIC_GAS_LEAK" | "CLEAR_FAULTS") {
+    if (!canControl) {
+      toast("Vai trò hiện tại không có quyền mô phỏng hoặc khôi phục sự cố.", "warning");
+      return;
+    }
+    setFaultBusy(true);
+    try {
+      const res = await fetch("/api/control/fault-inject", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ faultType, confirmRiskAck: true }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        snapshot?: PlantSnapshot;
+        interlockLatencyMs?: number;
+      };
+      if (!res.ok) {
+        toast(json.error || "Không thể thực hiện thao tác sự cố.", "warning");
+        return;
+      }
+      if (json.snapshot) {
+        pushSnapshot(json.snapshot);
+      }
+      setConfirmFaultOpen(false);
+      if (faultType === "TOXIC_GAS_LEAK") {
+        toast(
+          `Đã mô phỏng sự cố khí độc vượt ngưỡng QCVN (Interlock ${json.interlockLatencyMs ?? 0}ms, bật FAN-01 100%)!`,
+          "warning"
+        );
+      } else {
+        toast("Đã khôi phục hệ thống môi trường về trạng thái bình thường!", "success");
+      }
+      void fetchHistory();
+    } finally {
+      setFaultBusy(false);
+    }
+  }
 
   const fetchHistory = React.useCallback(
     async (nextRange = range, nextDevice = deviceCode, fromVal = customFrom, toVal = customTo) => {
       setLoading(true);
       setErrorMsg(null);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
       try {
         const params = new URLSearchParams({ range: nextRange, deviceCode: nextDevice });
         if (nextRange === "custom" && fromVal) {
@@ -323,6 +367,7 @@ export function EnvironmentWorkspaceClient({
         }
         const res = await fetch(`/api/environment/history?${params.toString()}`, {
           cache: "no-store",
+          signal: controller.signal,
         });
         const json = (await res.json()) as EnvironmentHistoryPayload & { error?: string };
         if (!res.ok) {
@@ -330,9 +375,15 @@ export function EnvironmentWorkspaceClient({
           return;
         }
         setHistory(json);
-      } catch {
-        setErrorMsg("Lỗi kết nối máy chủ khi tải lịch sử quan trắc.");
+      } catch (err) {
+        const isTimeout = err instanceof Error && err.name === "AbortError";
+        setErrorMsg(
+          isTimeout
+            ? "Hết thời gian chờ (8s) khi tải lịch sử quan trắc. Vui lòng bấm Thử lại."
+            : "Lỗi kết nối máy chủ khi tải lịch sử quan trắc."
+        );
       } finally {
+        clearTimeout(timer);
         setLoading(false);
       }
     },
@@ -447,6 +498,30 @@ export function EnvironmentWorkspaceClient({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {canControl && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={faultBusy}
+                onClick={() => setConfirmFaultOpen(true)}
+                className="border-rose-500/50 text-rose-500 hover:bg-rose-500/10"
+              >
+                <AlertTriangle className="h-4 w-4" />
+                Mô phỏng sự cố
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={faultBusy}
+                onClick={() => void runEnvFaultAction("CLEAR_FAULTS")}
+                className="border-emerald-500/50 text-emerald-500 hover:bg-emerald-500/10"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                Khôi phục bình thường
+              </Button>
+            </>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -709,6 +784,22 @@ export function EnvironmentWorkspaceClient({
       )}
       {/* AI Anomaly Detection & Short-term Forecast (Core Flow) */}
       <AiAnomalyForecastCard snapshot={snapshot} id="ai-anomaly" />
+
+      <ConfirmActionModal
+        open={confirmFaultOpen}
+        spec={{
+          title: "Mô phỏng Sự cố Vượt ngưỡng Khí độc Môi trường",
+          deviceLabel: "ENV-GAS & FAN-01 (Phân khu B / A)",
+          actionLabel: "Kích hoạt kịch bản rò rỉ CO > 50 ppm & NH₃ > 30 ppm",
+          consequence:
+            "Chỉ số môi trường sẽ chuyển màu Đỏ (Nguy hiểm), phát cảnh báo ISA-18.2 và tự động bật Quạt hút FAN-01 100% qua cơ chế liên động <500ms.",
+          severity: "CRITICAL",
+          confirmButtonText: "Chạy Mô phỏng sự cố",
+        }}
+        busy={faultBusy}
+        onCancel={() => setConfirmFaultOpen(false)}
+        onConfirm={() => runEnvFaultAction("TOXIC_GAS_LEAK")}
+      />
     </div>
   );
 }

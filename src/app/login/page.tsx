@@ -70,15 +70,32 @@ export default function LoginPage() {
   const [loading, setLoading] = React.useState(false);
   const [loadingRole, setLoadingRole] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [isDemoEntry, setIsDemoEntry] = React.useState(false);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const demo = params.get("demo") === "1";
+    setIsDemoEntry(demo);
+    router.prefetch("/environment");
+    if (demo) {
+      router.prefetch("/scada");
+      router.prefetch("/vision");
+      router.prefetch("/blockchain");
+      router.prefetch("/trace/VSIP-2026-001");
+    }
+  }, [router]);
 
   async function submitLogin(targetEmail: string, targetPassword: string) {
     setError(null);
     setLoading(true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10_000);
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: targetEmail, password: targetPassword }),
+        signal: controller.signal,
       });
 
       const data = (await res.json()) as {
@@ -94,12 +111,33 @@ export default function LoginPage() {
       }
 
       toast(`Đã kết nối trạm SCADA dưới quyền ${data.user.fullName}`, "success");
-      router.push("/scada");
-      router.refresh();
-    } catch {
-      setError("Không thể kết nối máy chủ SCADA.");
+      const params = new URLSearchParams(window.location.search);
+      const isDemo = params.get("demo") === "1";
+      const redirectParam = params.get("redirect");
+      const safeRedirect =
+        redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
+          ? redirectParam
+          : null;
+      const target = isDemo
+        ? "/environment?demo=1&reset=1"
+        : safeRedirect || "/environment";
+      router.push(target);
+      setTimeout(() => {
+        if (window.location.pathname === "/login") {
+          window.location.assign(target);
+        }
+      }, 4000);
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === "AbortError";
+      setError(
+        isTimeout
+          ? "Đăng nhập quá thời gian chờ (10s). Vui lòng thử lại."
+          : "Không thể kết nối máy chủ SCADA."
+      );
       setLoading(false);
       setLoadingRole(null);
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -118,7 +156,37 @@ export default function LoginPage() {
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
+      <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-8 gap-4">
+        {isDemoEntry && (
+          <div className="w-full max-w-5xl rounded-2xl border-2 border-primary/40 bg-primary/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs space-y-0.5">
+              <p className="font-extrabold text-primary uppercase tracking-wide">
+                Chế độ Demo Mode (3–5 phút) • Tự động Reset Trạng thái Sạch
+              </p>
+              <p className="text-muted-foreground">
+                Sau khi đăng nhập, hệ thống sẽ tự động đưa Blockchain về Toàn vẹn, xóa sự cố, đóng E-STOP và bật Simulator 1Hz trước Bước 1.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              disabled={loading}
+              onClick={() => {
+                setLoadingRole("CONTROL_ENGINEER");
+                setEmail("engineer@nexus-iiot.vn");
+                setPassword("Nexus@2026!");
+                void submitLogin("engineer@nexus-iiot.vn", "Nexus@2026!");
+              }}
+              className="shrink-0 font-bold"
+            >
+              {loading && loadingRole === "CONTROL_ENGINEER" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ArrowRight className="h-4 w-4" />
+              )}
+              Bắt đầu Demo (Kỹ sư SCADA)
+            </Button>
+          </div>
+        )}
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}

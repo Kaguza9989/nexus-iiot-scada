@@ -365,7 +365,7 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
           transform="translate(526, 196)"
           role="button"
           tabIndex={0}
-          aria-label="Mở bảng điều khiển Van giải nhiệt VLV-01"
+          aria-label="Mở bảng điều khiển Van VLV-01"
           className="cursor-pointer focus:outline-none"
           onMouseMove={(e) => handleHover(valve, e)}
           onClick={() => valve && onSelectDevice?.(valve)}
@@ -406,7 +406,7 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
           transform="translate(348, 252)"
           role="button"
           tabIndex={0}
-          aria-label="Mở bảng điều khiển Quạt hút FAN-01"
+          aria-label="Mở bảng điều khiển Quạt FAN-01"
           className="cursor-pointer focus:outline-none"
           onMouseMove={(e) => handleHover(fan, e)}
           onClick={() => fan && onSelectDevice?.(fan)}
