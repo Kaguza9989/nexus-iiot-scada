@@ -224,32 +224,6 @@ export function ScadaShell({
     session.role === "PLANT_DIRECTOR" || session.role === "CONTROL_ENGINEER";
 
   React.useEffect(() => {
-    if (isOnExtendedRoute) {
-      setExtendedOpen(true);
-    }
-  }, [isOnExtendedRoute]);
-
-  React.useEffect(() => {
-    const onPointerDown = (e: MouseEvent) => {
-      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
-        setToolsOpen(false);
-      }
-    };
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setToolsOpen(false);
-        setEStopModalOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onEsc);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onEsc);
-    };
-  }, []);
-
-  React.useEffect(() => {
     const updateClock = () => {
       setClock(
         new Date().toLocaleTimeString("vi-VN", {
@@ -262,32 +236,6 @@ export function ScadaShell({
     updateClock();
     const timer = setInterval(updateClock, 1000);
     return () => clearInterval(timer);
-  }, []);
-
-  React.useEffect(() => {
-    if (isOnExtendedRoute) {
-      setExtendedOpen(true);
-    }
-  }, [isOnExtendedRoute]);
-
-  React.useEffect(() => {
-    const onPointerDown = (e: MouseEvent) => {
-      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
-        setToolsOpen(false);
-      }
-    };
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setToolsOpen(false);
-        setEStopModalOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onEsc);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onEsc);
-    };
   }, []);
 
   React.useEffect(() => {
