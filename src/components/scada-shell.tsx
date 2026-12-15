@@ -251,6 +251,14 @@ export function ScadaShell({
   }, [isOnExtendedRoute]);
 
   React.useEffect(() => {
+    router.prefetch("/environment");
+    router.prefetch("/scada");
+    router.prefetch("/vision");
+    router.prefetch("/blockchain");
+    router.prefetch("/trace/VSIP-2026-001");
+  }, [router]);
+
+  React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("demo") === "1") {
       setDemoOpen(true);

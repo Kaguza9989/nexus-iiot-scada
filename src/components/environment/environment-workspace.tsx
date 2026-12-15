@@ -357,6 +357,8 @@ export function EnvironmentWorkspaceClient({
     async (nextRange = range, nextDevice = deviceCode, fromVal = customFrom, toVal = customTo) => {
       setLoading(true);
       setErrorMsg(null);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
       try {
         const params = new URLSearchParams({ range: nextRange, deviceCode: nextDevice });
         if (nextRange === "custom" && fromVal) {
@@ -365,6 +367,7 @@ export function EnvironmentWorkspaceClient({
         }
         const res = await fetch(`/api/environment/history?${params.toString()}`, {
           cache: "no-store",
+          signal: controller.signal,
         });
         const json = (await res.json()) as EnvironmentHistoryPayload & { error?: string };
         if (!res.ok) {
@@ -372,9 +375,15 @@ export function EnvironmentWorkspaceClient({
           return;
         }
         setHistory(json);
-      } catch {
-        setErrorMsg("Lỗi kết nối máy chủ khi tải lịch sử quan trắc.");
+      } catch (err) {
+        const isTimeout = err instanceof Error && err.name === "AbortError";
+        setErrorMsg(
+          isTimeout
+            ? "Hết thời gian chờ (8s) khi tải lịch sử quan trắc. Vui lòng bấm Thử lại."
+            : "Lỗi kết nối máy chủ khi tải lịch sử quan trắc."
+        );
       } finally {
+        clearTimeout(timer);
         setLoading(false);
       }
     },

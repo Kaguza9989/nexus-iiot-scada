@@ -1,6 +1,8 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Radio,
   Cpu,
@@ -36,8 +38,21 @@ export function LandingContent({
   readingCount: number;
 }) {
   const { t } = useLanguage();
+  const router = useRouter();
   const targetHref = isLoggedIn ? "/environment" : "/login";
-  const demoHref = isLoggedIn ? "/environment?demo=1" : "/login?demo=1";
+  const demoHref = isLoggedIn ? "/environment?demo=1&reset=1" : "/login?demo=1";
+
+  React.useEffect(() => {
+    router.prefetch(demoHref);
+    if (isLoggedIn) {
+      router.prefetch("/environment");
+      router.prefetch("/scada");
+      router.prefetch("/blockchain");
+      router.prefetch("/trace/VSIP-2026-001");
+    } else {
+      router.prefetch("/login");
+    }
+  }, [demoHref, isLoggedIn, router]);
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">

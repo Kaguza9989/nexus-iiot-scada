@@ -15,29 +15,51 @@ export async function GET(req: NextRequest) {
 
     const stream = new ReadableStream({
       start(controller) {
+        let closed = false;
+        const cleanup = () => {
+          if (closed) return;
+          closed = true;
+          if (unsubscribe) {
+            unsubscribe();
+            unsubscribe = null;
+          }
+          if (keepAlive) {
+            clearInterval(keepAlive);
+            keepAlive = null;
+          }
+        };
+
+        try {
+          controller.enqueue(encoder.encode(`retry: 2000\n\n: connected\n\n`));
+        } catch {
+          cleanup();
+          return;
+        }
+
         const sendSnapshot = (data: unknown) => {
+          if (closed) return;
           try {
             controller.enqueue(
               encoder.encode(`data: ${JSON.stringify(data)}\n\n`)
             );
           } catch {
-            // Stream closed
+            cleanup();
           }
         };
 
         unsubscribe = plantEngine.subscribe(sendSnapshot);
 
         keepAlive = setInterval(() => {
+          if (closed) return;
           try {
             controller.enqueue(encoder.encode(`: keepalive\n\n`));
           } catch {
-            // Stream closed
+            cleanup();
           }
         }, 15000);
 
         req.signal.addEventListener("abort", () => {
-          if (unsubscribe) unsubscribe();
-          if (keepAlive) clearInterval(keepAlive);
+          cleanup();
           try {
             controller.close();
           } catch {
@@ -46,8 +68,14 @@ export async function GET(req: NextRequest) {
         });
       },
       cancel() {
-        if (unsubscribe) unsubscribe();
-        if (keepAlive) clearInterval(keepAlive);
+        if (unsubscribe) {
+          unsubscribe();
+          unsubscribe = null;
+        }
+        if (keepAlive) {
+          clearInterval(keepAlive);
+          keepAlive = null;
+        }
       },
     });
 

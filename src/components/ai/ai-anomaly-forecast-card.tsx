@@ -42,13 +42,21 @@ export function AiAnomalyForecastCard({
 
   const load = React.useCallback(async () => {
     setLoading(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const res = await fetch("/api/analytics/predictive", { cache: "no-store" });
+      const res = await fetch("/api/analytics/predictive", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       if (res.ok) {
         const json = (await res.json()) as PredictiveApiResult;
         setData(json.predictive);
       }
+    } catch {
+      // Keep previous data or fallback gracefully
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   }, []);

@@ -49,6 +49,7 @@ export function TelemetryStreamProvider({
   const watchdogRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const retriesRef = React.useRef(0);
   const lastMsgRef = React.useRef<number>(Date.now());
+  const connectStartedAtRef = React.useRef<number>(Date.now());
   const mountedRef = React.useRef(true);
   const hadConnectedOnceRef = React.useRef(false);
   const notifiedOfflineRef = React.useRef(false);
@@ -71,16 +72,25 @@ export function TelemetryStreamProvider({
   }, []);
 
   const fetchInitialSnapshot = React.useCallback(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const res = await fetch("/api/telemetry/snapshot", { cache: "no-store" });
+      const res = await fetch("/api/telemetry/snapshot", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       if (res.ok && mountedRef.current) {
         const json = (await res.json()) as { snapshot?: PlantSnapshot };
         if (json.snapshot) {
+          lastMsgRef.current = Date.now();
+          setLastMessageAt(lastMsgRef.current);
           setSnapshot((prev) => prev ?? json.snapshot!);
         }
       }
     } catch {
       // ignore; SSE retry handles recovery
+    } finally {
+      clearTimeout(timer);
     }
   }, []);
 
@@ -94,6 +104,7 @@ export function TelemetryStreamProvider({
       return;
     }
 
+    connectStartedAtRef.current = Date.now();
     setStatus(retriesRef.current > 0 ? "RECONNECTING" : "CONNECTING");
 
     const es = new EventSource("/api/telemetry/stream");
@@ -204,7 +215,10 @@ export function TelemetryStreamProvider({
         setStatus("DISCONNECTED");
         return;
       }
-      if (esRef.current && Date.now() - lastMsgRef.current > STALE_TIMEOUT_MS) {
+      const idleMs = Date.now() - lastMsgRef.current;
+      const sinceConnectMs = Date.now() - connectStartedAtRef.current;
+      if (esRef.current && idleMs > STALE_TIMEOUT_MS && sinceConnectMs > STALE_TIMEOUT_MS) {
+        void fetchInitialSnapshot();
         connect();
       }
     }, 5000);

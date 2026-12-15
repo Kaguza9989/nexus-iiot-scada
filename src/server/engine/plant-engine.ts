@@ -255,9 +255,14 @@ class HybridPlantEngine {
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
-      await this.loadFromDatabase();
-      this.startLoop();
-      this.initialized = true;
+      try {
+        await this.loadFromDatabase();
+        this.startLoop();
+        this.initialized = true;
+      } catch (err) {
+        this.initPromise = null;
+        throw err;
+      }
     })();
 
     return this.initPromise;
@@ -1979,6 +1984,123 @@ class HybridPlantEngine {
       action: enabled ? "SIMULATOR_ENABLED" : "SIMULATOR_PAUSED",
       targetDeviceCode: "HYBRID_PLANT_ENGINE",
       newStateJson: JSON.stringify({ simulatorEnabled: enabled }),
+      source: "OPERATOR_HMI",
+      ipAddress,
+      severity: "INFO",
+    });
+
+    this.broadcast();
+    return this.getSnapshot();
+  }
+
+  async resetForDemo(actor: SessionPayload, ipAddress: string) {
+    await this.ensureInitialized();
+
+    this.simulatorEnabled = true;
+    this.eStopActive = false;
+    this.activeFaults.clear();
+    this.lastInterlockMessage = null;
+    this.lastInterlockLatencyMs = null;
+
+    for (const r of this.rules) {
+      r.lastTriggeredMs = 0;
+    }
+
+    const baselineDevices: Record<
+      string,
+      { status: string; controlState: DeviceControlState; metrics: DeviceMetrics }
+    > = {
+      "MTR-01": {
+        status: "RUNNING",
+        controlState: { powerOn: true, frequencyHz: 42 },
+        metrics: { temperatureC: 62.5, vibrationMmS: 2.25, rpm: 1260, currentAmp: 13.2 },
+      },
+      "PMP-01": {
+        status: "RUNNING",
+        controlState: { powerOn: true },
+        metrics: { pressureBar: 4.85, flowRateLpm: 185, tankLevelPct: 66 },
+      },
+      "VLV-01": {
+        status: "RUNNING",
+        controlState: { valvePercent: 35 },
+        metrics: { valveOpenPct: 35 },
+      },
+      "FAN-01": {
+        status: "STOPPED",
+        controlState: { powerOn: false, fanSpeed: 0 },
+        metrics: { rpm: 0 },
+      },
+      "ENV-GAS": {
+        status: "RUNNING",
+        controlState: {},
+        metrics: { coPpm: 8.2, nh3Ppm: 4.1 },
+      },
+      "ENV-PM25": {
+        status: "RUNNING",
+        controlState: {},
+        metrics: { pm25UgM3: 24.5 },
+      },
+      "ENV-COLD": {
+        status: "RUNNING",
+        controlState: {},
+        metrics: { temperatureC: -18.6, humidityPct: 61.5 },
+      },
+      "ENV-WW": {
+        status: "RUNNING",
+        controlState: {},
+        metrics: { phLevel: 7.12, wastewaterFlowLpm: 54 },
+      },
+    };
+
+    const updates: Promise<unknown>[] = [];
+    for (const dev of this.devices.values()) {
+      const preset = baselineDevices[dev.deviceCode];
+      dev.lotoLocked = false;
+      dev.lotoReason = null;
+      dev.lotoLockedBy = null;
+      dev.lotoLockedAt = null;
+      dev.isOnline = true;
+      if (preset) {
+        dev.status = preset.status;
+        dev.controlState = { ...preset.controlState };
+        dev.metrics = { ...preset.metrics };
+      }
+      updates.push(
+        prisma.device.update({
+          where: { deviceCode: dev.deviceCode },
+          data: {
+            status: dev.status,
+            isOnline: true,
+            lotoLocked: false,
+            lotoReason: null,
+            lotoLockedBy: null,
+            lotoLockedAt: null,
+            controlStateJson: JSON.stringify(dev.controlState),
+            lastMetricsJson: JSON.stringify(dev.metrics),
+            lastHeartbeatAt: new Date(),
+          },
+        })
+      );
+    }
+    await Promise.all(updates);
+
+    await prisma.alarmEvent.updateMany({
+      where: { status: { in: ["UNACK", "ACK"] } },
+      data: { status: "CLEARED", resolvedAt: new Date() },
+    });
+    await this.reloadAlarms();
+
+    await appendSignedAuditLog({
+      actorId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: "DEMO_MODE_STATE_RESET",
+      targetDeviceCode: "ALL_ZONES",
+      newStateJson: JSON.stringify({
+        simulatorEnabled: true,
+        eStopActive: false,
+        faultsCleared: true,
+      }),
       source: "OPERATOR_HMI",
       ipAddress,
       severity: "INFO",

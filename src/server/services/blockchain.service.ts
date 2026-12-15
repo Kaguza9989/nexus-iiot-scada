@@ -151,8 +151,19 @@ export async function simulateTamper(blockId: string) {
   if (!block) {
     throw new Error("NOT_FOUND: Không tìm thấy Block.");
   }
-  if (!tamperBackup.has(block.id)) {
-    tamperBackup.set(block.id, block.payloadJson);
+  if (block.smartContractStatus !== "TAMPERED") {
+    if (!tamperBackup.has(block.id)) {
+      tamperBackup.set(block.id, block.payloadJson);
+    }
+    await appendSignedAuditLog({
+      actorEmail: "BLOCKCHAIN_TAMPER_GUARD",
+      actorRole: "SYSTEM",
+      action: "BLOCKCHAIN_TAMPER_BACKUP",
+      targetDeviceCode: block.id,
+      previousStateJson: block.payloadJson,
+      source: "BLOCKCHAIN_LEDGER",
+      severity: "INFO",
+    });
   }
   let parsed: Record<string, unknown> = {};
   try {
@@ -183,7 +194,49 @@ export async function restoreTamperedBlock(blockId: string) {
   if (!block) {
     throw new Error("NOT_FOUND: Không tìm thấy Block.");
   }
-  const original = tamperBackup.get(block.id);
+  let original = tamperBackup.get(block.id);
+  if (!original) {
+    const backupLog = await prisma.controlAuditLog.findFirst({
+      where: {
+        action: "BLOCKCHAIN_TAMPER_BACKUP",
+        targetDeviceCode: block.id,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    if (backupLog?.previousStateJson) {
+      original = backupLog.previousStateJson;
+    }
+  }
+
+  // Cryptographically recover QCVN_ENV block payload from EnvironmentalLedger if tampered before backup log existed
+  if (!original && block.blockType === "QCVN_ENV") {
+    try {
+      const parsed = JSON.parse(block.payloadJson) as Record<string, unknown>;
+      delete parsed.tamperedNotice;
+      delete parsed.peakTempC;
+      const nearbyEnvs = await prisma.environmentalLedger.findMany({
+        where: {
+          createdAt: {
+            gte: new Date(block.createdAt.getTime() - 15_000),
+            lte: new Date(block.createdAt.getTime() + 15_000),
+          },
+        },
+      });
+      for (const env of nearbyEnvs) {
+        const candidate = JSON.stringify({ ...parsed, phLevel: env.phLevel });
+        const candTx = sha256Hex(
+          `${block.blockNumber}|${block.blockType}|${block.refCode}|${candidate}|${block.minedAtIso}`
+        );
+        if (candTx === block.txHash) {
+          original = candidate;
+          break;
+        }
+      }
+    } catch {
+      // ignore parse fallback
+    }
+  }
+
   if (original) {
     await prisma.blockchainBlock.update({
       where: { id: block.id },
@@ -194,19 +247,33 @@ export async function restoreTamperedBlock(blockId: string) {
     });
     tamperBackup.delete(block.id);
   } else {
-    // Fallback if server restarted after tamper: clean known test key
+    // Fallback if tampered without backup log: clean test marker and persist payloadJson
+    let cleanedPayload = block.payloadJson;
     try {
       const parsed = JSON.parse(block.payloadJson) as Record<string, unknown>;
       delete parsed.tamperedNotice;
-      await prisma.blockchainBlock.update({
-        where: { id: block.id },
-        data: {
-          smartContractStatus: "VERIFIED",
-        },
-      });
+      cleanedPayload = JSON.stringify(parsed);
     } catch {
-      // ignore
+      // keep raw payload
     }
+    await prisma.blockchainBlock.update({
+      where: { id: block.id },
+      data: {
+        payloadJson: cleanedPayload,
+        smartContractStatus: "VERIFIED",
+      },
+    });
+  }
+  return verifyBlockchain();
+}
+
+export async function restoreAllTamperedBlocks() {
+  const current = await verifyBlockchain();
+  const brokenBlocks = current.blocks.filter(
+    (b) => !b.isIntact || b.smartContractStatus === "TAMPERED"
+  );
+  for (const b of brokenBlocks) {
+    await restoreTamperedBlock(b.id);
   }
   return verifyBlockchain();
 }
