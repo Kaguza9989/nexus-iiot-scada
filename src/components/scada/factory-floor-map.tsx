@@ -77,8 +77,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
           </text>
           <g
             transform="translate(26, 68)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển PMP-01 Bồn Thanh trùng"
+            className="cursor-pointer focus:outline-none"
             onClick={() => pump && onSelectDevice?.(pump)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && pump) {
+                e.preventDefault();
+                onSelectDevice?.(pump);
+              }
+            }}
           >
             <rect width="182" height="190" rx="14" fill="#111f36" stroke={pump?.lotoLocked ? "#f59e0b" : "#06b6d4"} strokeWidth="2" />
             <text x="91" y="34" textAnchor="middle" fill="#e2e8f0" fontSize="12" fontWeight="800">
@@ -109,8 +118,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
 
           <g
             transform="translate(24, 58)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển MTR-01 Động cơ"
+            className="cursor-pointer focus:outline-none"
             onClick={() => motor && onSelectDevice?.(motor)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && motor) {
+                e.preventDefault();
+                onSelectDevice?.(motor);
+              }
+            }}
           >
             <rect width="142" height="122" rx="12" fill="#0f172a" fillOpacity="0.88" stroke={heatHot ? "#ef4444" : "#10b981"} strokeWidth="2" />
             <text x="71" y="24" textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="800">
@@ -129,8 +147,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
 
           <g
             transform="translate(178, 58)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển VLV-01 Van PID"
+            className="cursor-pointer focus:outline-none"
             onClick={() => valve && onSelectDevice?.(valve)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && valve) {
+                e.preventDefault();
+                onSelectDevice?.(valve);
+              }
+            }}
           >
             <rect width="138" height="122" rx="12" fill="#0f172a" fillOpacity="0.88" stroke="#06b6d4" strokeWidth="2" />
             <text x="69" y="24" textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="800">
@@ -146,8 +173,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
 
           <g
             transform="translate(24, 196)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển FAN-01 Hệ thống Thông gió"
+            className="cursor-pointer focus:outline-none"
             onClick={() => fan && onSelectDevice?.(fan)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && fan) {
+                e.preventDefault();
+                onSelectDevice?.(fan);
+              }
+            }}
           >
             <rect width="292" height="112" rx="12" fill="#0f172a" fillOpacity="0.88" stroke={fan?.controlState.powerOn ? "#10b981" : "#475569"} strokeWidth="2" />
             <text x="146" y="28" textAnchor="middle" fill="#e2e8f0" fontSize="11" fontWeight="800">
@@ -171,8 +207,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
           </text>
           <g
             transform="translate(20, 42)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển ENV-COLD Kho lạnh"
+            className="cursor-pointer focus:outline-none"
             onClick={() => cold && onSelectDevice?.(cold)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && cold) {
+                e.preventDefault();
+                onSelectDevice?.(cold);
+              }
+            }}
           >
             <rect width="295" height="98" rx="12" fill="#0f172a" fillOpacity="0.85" stroke="#3b82f6" strokeWidth="1.5" />
             <text x="147" y="26" textAnchor="middle" fill="#cbd5e1" fontSize="11" fontWeight="700">
@@ -196,8 +241,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
           </text>
           <g
             transform="translate(18, 42)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển ENV-WW Trạm Nước thải"
+            className="cursor-pointer focus:outline-none"
             onClick={() => ww && onSelectDevice?.(ww)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && ww) {
+                e.preventDefault();
+                onSelectDevice?.(ww);
+              }
+            }}
           >
             <rect width="142" height="98" rx="12" fill="#0f172a" fillOpacity="0.85" stroke="#06b6d4" strokeWidth="1.5" />
             <text x="71" y="24" textAnchor="middle" fill="#94a3b8" fontSize="10" fontWeight="700">
@@ -213,8 +267,17 @@ export const FactoryFloorMap = React.memo(function FactoryFloorMap({
 
           <g
             transform="translate(174, 42)"
-            className="cursor-pointer"
+            role="button"
+            tabIndex={0}
+            aria-label="Mở bảng điều khiển ENV-GAS Cảm biến Khí và Bụi mịn"
+            className="cursor-pointer focus:outline-none"
             onClick={() => gas && onSelectDevice?.(gas)}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && gas) {
+                e.preventDefault();
+                onSelectDevice?.(gas);
+              }
+            }}
           >
             <rect width="142" height="98" rx="12" fill="#0f172a" fillOpacity="0.85" stroke={gasAlert ? "#ef4444" : "#10b981"} strokeWidth="1.5" />
             <text x="71" y="24" textAnchor="middle" fill="#94a3b8" fontSize="10" fontWeight="700">

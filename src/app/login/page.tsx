@@ -93,7 +93,17 @@ export default function LoginPage() {
       }
 
       toast(`Đã kết nối trạm SCADA dưới quyền ${data.user.fullName}`, "success");
-      router.push("/scada");
+      const params = new URLSearchParams(window.location.search);
+      const isDemo = params.get("demo") === "1";
+      const redirectParam = params.get("redirect");
+      const safeRedirect =
+        redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
+          ? redirectParam
+          : null;
+      const target = isDemo
+        ? "/environment?demo=1"
+        : safeRedirect || "/environment";
+      router.push(target);
       router.refresh();
     } catch {
       setError("Không thể kết nối máy chủ SCADA.");

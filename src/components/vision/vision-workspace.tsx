@@ -13,6 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
 import { useToast } from "@/components/providers";
 import { LiveVisionCameras } from "@/components/vision/live-vision-cameras";
+import { useTelemetryStream } from "@/components/scada/telemetry-stream-context";
+import { AiAnomalyForecastCard } from "@/components/ai/ai-anomaly-forecast-card";
 
 interface VisionEventRow {
   id: string;
@@ -32,6 +34,7 @@ export function VisionWorkspaceClient({
   initialEvents: VisionEventRow[];
 }) {
   const { toast } = useToast();
+  const { snapshot: streamSnapshot } = useTelemetryStream();
   const [events, setEvents] = React.useState(initialEvents);
 
   React.useEffect(() => {
@@ -352,6 +355,9 @@ export function VisionWorkspaceClient({
           </CardContent>
         </Card>
       </div>
+
+      {/* AI Anomaly Detection & Forecast on Core AI Flow */}
+      {streamSnapshot && <AiAnomalyForecastCard snapshot={streamSnapshot} id="ai-forecast" />}
     </div>
   );
 }

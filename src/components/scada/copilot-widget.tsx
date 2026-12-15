@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Zap,
+  ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +25,17 @@ interface ExecutedAction {
   label: string;
   ok: boolean;
   detail: string;
+}
+
+interface PendingAriaConfirmation {
+  id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  title: string;
+  deviceLabel: string;
+  actionLabel: string;
+  consequence: string;
+  severity: "WARNING" | "CRITICAL";
 }
 
 interface UiAction {
@@ -39,7 +51,9 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   engine?: string;
+  model?: string;
   executedActions?: ExecutedAction[];
+  pendingConfirmations?: PendingAriaConfirmation[];
 }
 
 const QUICK_PROMPTS = [
@@ -55,7 +69,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   return tokens.map((token, idx) => {
     if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
       return (
-        <strong key={idx} className="font-bold text-white">
+        <strong key={idx} className="font-bold text-foreground">
           {token.slice(2, -2)}
         </strong>
       );
@@ -64,7 +78,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
       return (
         <code
           key={idx}
-          className="px-1 py-0.5 rounded bg-slate-800 text-cyan-300 font-mono text-[11px]"
+          className="px-1 py-0.5 rounded bg-muted text-primary font-mono text-[11px]"
         >
           {token.slice(1, -1)}
         </code>
@@ -86,7 +100,7 @@ function FormattedMessage({ content }: { content: string }) {
         }
 
         if (/^(?:---|\*\*\*|___)$/.test(line)) {
-          return <hr key={idx} className="border-slate-800 my-1.5" />;
+          return <hr key={idx} className="border-border my-1.5" />;
         }
 
         const headingMatch = line.match(/^#{1,3}\s+(.+)$/);
@@ -94,7 +108,7 @@ function FormattedMessage({ content }: { content: string }) {
           return (
             <p
               key={idx}
-              className="font-extrabold text-[13px] text-cyan-300 pt-1 first:pt-0"
+              className="font-extrabold text-[13px] text-primary pt-1 first:pt-0"
             >
               {renderInlineMarkdown(headingMatch[1]!)}
             </p>
@@ -105,8 +119,8 @@ function FormattedMessage({ content }: { content: string }) {
         if (bulletMatch) {
           return (
             <div key={idx} className="flex items-start gap-2 pl-1">
-              <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-cyan-400 shrink-0" />
-              <span className="flex-1 text-slate-200">
+              <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
+              <span className="flex-1 text-foreground/90">
                 {renderInlineMarkdown(bulletMatch[1]!)}
               </span>
             </div>
@@ -117,10 +131,10 @@ function FormattedMessage({ content }: { content: string }) {
         if (numberedMatch) {
           return (
             <div key={idx} className="flex items-start gap-2 pl-1">
-              <span className="font-mono font-bold text-cyan-400 shrink-0">
+              <span className="font-mono font-bold text-primary shrink-0">
                 {numberedMatch[1]}
               </span>
-              <span className="flex-1 text-slate-200">
+              <span className="flex-1 text-foreground/90">
                 {renderInlineMarkdown(numberedMatch[2]!)}
               </span>
             </div>
@@ -128,7 +142,7 @@ function FormattedMessage({ content }: { content: string }) {
         }
 
         return (
-          <p key={idx} className="text-slate-100">
+          <p key={idx} className="text-foreground">
             {renderInlineMarkdown(line)}
           </p>
         );
@@ -190,6 +204,23 @@ export function CopilotWidget({
     }
   }, [messages, loading, open]);
 
+  React.useEffect(() => {
+    const onOpenAria = () => setOpen(true);
+    window.addEventListener("nexus-open-aria", onOpenAria);
+    return () => window.removeEventListener("nexus-open-aria", onOpenAria);
+  }, [setOpen]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, setOpen]);
+
   function saveApiKey(val: string) {
     setApiKey(val);
     try {
@@ -234,12 +265,27 @@ export function CopilotWidget({
       const json = (await res.json()) as {
         answer?: string;
         engine?: string;
+        model?: string;
         executedActions?: ExecutedAction[];
+        pendingConfirmations?: PendingAriaConfirmation[];
         uiActions?: UiAction[];
         error?: string;
       };
       if (!res.ok || !json.answer) {
-        toast(json.error || "Không thể kết nối Trợ lý Kỹ thuật ARIA.", "warning");
+        const errText =
+          res.status === 429
+            ? json.error || "Bạn đang gửi yêu cầu quá nhanh. Vui lòng đợi vài giây rồi thử lại."
+            : json.error || "Không thể kết nối Trợ lý Kỹ thuật ARIA.";
+        toast(errText, "warning");
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-err-${Date.now()}`,
+            role: "assistant",
+            content: `⚠️ **Thông báo hệ thống:** ${errText}`,
+            engine: "SYSTEM_GUARD",
+          },
+        ]);
         return;
       }
 
@@ -248,10 +294,10 @@ export function CopilotWidget({
         const failCount = json.executedActions.length - okCount;
         if (okCount > 0) {
           toast(
-            `ARIA đã thực thi ${okCount} lệnh${failCount > 0 ? ` (${failCount} bị từ chối)` : ""}!`,
+            `ARIA đã thực thi ${okCount} lệnh${failCount > 0 ? ` (${failCount} cần xác nhận / từ chối)` : ""}!`,
             failCount > 0 ? "warning" : "success"
           );
-        } else {
+        } else if (!json.pendingConfirmations?.length) {
           toast(json.executedActions[0]?.detail || "Lệnh bị từ chối.", "warning");
         }
         window.dispatchEvent(
@@ -295,6 +341,77 @@ export function CopilotWidget({
           role: "assistant",
           content: json.answer!,
           engine: json.engine,
+          model: json.model,
+          executedActions: json.executedActions,
+          pendingConfirmations: json.pendingConfirmations,
+        },
+      ]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function resolvePendingConfirmation(
+    msgId: string,
+    item: PendingAriaConfirmation,
+    approve: boolean
+  ) {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? {
+              ...m,
+              pendingConfirmations: (m.pendingConfirmations || []).filter(
+                (p) => p.id !== item.id
+              ),
+            }
+          : m
+      )
+    );
+
+    if (!approve) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-cancel-${Date.now()}`,
+          role: "assistant",
+          content: `Đã hủy yêu cầu **${item.actionLabel}** theo quyết định của người vận hành.`,
+        },
+      ]);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch("/api/ai/copilot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: `Xác nhận thực thi ${item.actionLabel}`,
+          confirmedAction: { tool: item.tool, args: item.args },
+        }),
+      });
+      const json = (await res.json()) as {
+        answer?: string;
+        executedActions?: ExecutedAction[];
+        error?: string;
+      };
+      if (!res.ok) {
+        toast(json.error || "Không thể thực thi lệnh đã xác nhận.", "warning");
+        return;
+      }
+      if (json.executedActions?.some((a) => a.ok)) {
+        toast(`Đã thực thi: ${item.actionLabel}`, "success");
+        router.refresh();
+      } else {
+        toast(json.executedActions?.[0]?.detail || "Lệnh bị từ chối.", "warning");
+      }
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-exec-${Date.now()}`,
+          role: "assistant",
+          content: json.answer || `Đã xử lý ${item.actionLabel}.`,
           executedActions: json.executedActions,
         },
       ]);
@@ -305,37 +422,43 @@ export function CopilotWidget({
 
   return (
     <div className="no-print">
-      {/* Floating Launcher */}
+      {/* Single Compact Circular Launcher (bottom-right, never obscures content) */}
       {!open && (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed bottom-5 right-5 z-[60] flex items-center gap-2.5 rounded-full border border-cyan-400/50 bg-slate-950/90 backdrop-blur-xl px-4 py-3 text-xs font-extrabold text-white shadow-2xl glow-cyan hover:scale-105 transition cursor-pointer"
+          aria-label="Mở Trợ lý Kỹ thuật ARIA"
+          title="Trợ lý Kỹ thuật ARIA"
+          className="fixed bottom-4 right-4 z-[60] h-12 w-12 rounded-full border border-cyan-500/50 bg-card/95 backdrop-blur-xl text-primary shadow-2xl glow-cyan hover:scale-105 flex items-center justify-center transition cursor-pointer"
         >
-          <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
-          <Bot className="h-4 w-4 text-cyan-400" />
-          <span>Trợ lý Kỹ thuật ARIA</span>
+          <Bot className="h-5 w-5" />
+          <span className="absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-card animate-pulse" />
         </button>
       )}
 
       {/* Slide-up Chat Panel */}
       {open && (
-        <div className="fixed bottom-4 right-4 z-[85] w-[calc(100vw-2rem)] sm:w-[440px] h-[590px] max-h-[85vh] rounded-2xl border border-cyan-500/40 bg-slate-950/95 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden">
-          <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-900/80">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Trợ lý Kỹ thuật ARIA"
+          className="fixed bottom-4 right-4 z-[85] w-[calc(100vw-2rem)] sm:w-[440px] h-[590px] max-h-[85vh] rounded-2xl border border-cyan-500/40 bg-card/95 text-card-foreground backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden"
+        >
+          <div className="p-4 border-b flex items-center justify-between gap-2 bg-muted/50">
             <div className="flex items-center gap-2.5">
               <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-cyan-500 to-indigo-600 flex items-center justify-center text-white shrink-0">
                 <Sparkles className="h-4 w-4" />
               </div>
               <div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="font-extrabold text-sm text-white">
+                  <span className="font-extrabold text-sm">
                     ARIA — Trợ lý Kỹ thuật Nhà máy
                   </span>
                   <Badge variant="success" className="text-[9px] px-1.5 py-0">
                     Trực tuyến
                   </Badge>
                 </div>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-muted-foreground">
                   Chẩn đoán Vận hành &amp; Phân tích Cảm biến Thời gian thực
                 </p>
               </div>
@@ -345,33 +468,42 @@ export function CopilotWidget({
               <button
                 type="button"
                 onClick={() => setShowKeyBox((p) => !p)}
+                aria-label="Cấu hình API Key tùy chỉnh"
                 title="Cấu hình API Key tùy chỉnh"
                 className={`p-2 rounded-lg text-xs cursor-pointer transition ${
                   apiKey.trim()
-                    ? "text-emerald-400 bg-emerald-500/10"
-                    : "text-slate-400 hover:bg-slate-800"
+                    ? "text-emerald-500 bg-emerald-500/10"
+                    : "text-muted-foreground hover:bg-accent"
                 }`}
               >
                 <KeyRound className="h-4 w-4" />
               </button>
               <button
                 type="button"
+                aria-label="Thu gọn Trợ lý ARIA"
+                title="Thu gọn thành biểu tượng nhỏ"
                 onClick={() => setOpen(false)}
-                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
           </div>
 
+          {/* Mandatory Human-in-the-loop Safety Disclaimer */}
+          <div className="px-3.5 py-2 border-b bg-amber-500/10 border-amber-500/30 flex items-center gap-2 text-[11px] text-amber-600 dark:text-amber-300 font-semibold">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+            <span>ARIA là trợ lý AI, thao tác điều khiển thiết bị luôn cần người xác nhận.</span>
+          </div>
+
           {showKeyBox && (
-            <div className="p-3 border-b border-slate-800 bg-slate-900/60 space-y-1.5 text-xs">
+            <div className="p-3 border-b bg-muted/40 space-y-1.5 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-300">
+                <span className="font-bold">
                   Cấu hình API Key tùy chỉnh (Tùy chọn):
                 </span>
                 {apiKey.trim() && (
-                  <span className="text-emerald-400 inline-flex items-center gap-1 text-[11px]">
+                  <span className="text-emerald-500 inline-flex items-center gap-1 text-[11px]">
                     <CheckCircle2 className="h-3 w-3" /> Đã lưu trên trình duyệt
                   </span>
                 )}
@@ -398,19 +530,19 @@ export function CopilotWidget({
                 <div
                   className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
                     m.role === "user"
-                      ? "bg-cyan-500 text-slate-950 font-semibold whitespace-pre-wrap"
-                      : "bg-slate-900 border border-slate-800 text-slate-100"
+                      ? "bg-primary text-primary-foreground font-semibold whitespace-pre-wrap"
+                      : "bg-muted/60 border text-foreground"
                   }`}
                 >
                   {m.role === "assistant" && m.executedActions && m.executedActions.length > 0 && (
-                    <div className="mb-2.5 flex flex-wrap gap-1.5 pb-2 border-b border-slate-800/80">
+                    <div className="mb-2.5 flex flex-wrap gap-1.5 pb-2 border-b">
                       {m.executedActions.map((act, aIdx) => (
                         <span
                           key={aIdx}
                           className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold border ${
                             act.ok
-                              ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                              : "bg-rose-500/15 border-rose-500/40 text-rose-300"
+                              ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-300"
+                              : "bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-300"
                           }`}
                         >
                           {act.ok ? (
@@ -428,17 +560,71 @@ export function CopilotWidget({
                   ) : (
                     m.content
                   )}
+
+                  {m.role === "assistant" &&
+                    m.pendingConfirmations &&
+                    m.pendingConfirmations.length > 0 && (
+                      <div className="mt-3 space-y-2 pt-2 border-t">
+                        {m.pendingConfirmations.map((pc) => (
+                          <div
+                            key={pc.id}
+                            className={`rounded-xl border-2 p-2.5 space-y-1.5 bg-card ${
+                              pc.severity === "CRITICAL"
+                                ? "border-rose-500/60"
+                                : "border-amber-500/60"
+                            }`}
+                          >
+                            <p className="font-extrabold text-[11px] text-rose-500 flex items-center gap-1">
+                              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                              {pc.title}
+                            </p>
+                            <p className="text-[11px] font-mono text-primary">
+                              Thiết bị: {pc.deviceLabel}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {pc.consequence}
+                            </p>
+                            <div className="flex items-center gap-2 pt-1">
+                              <Button
+                                size="sm"
+                                variant={pc.severity === "CRITICAL" ? "destructive" : "default"}
+                                disabled={loading}
+                                onClick={() => void resolvePendingConfirmation(m.id, pc, true)}
+                                className="h-7 text-[11px]"
+                              >
+                                Xác nhận thực thi
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={loading}
+                                onClick={() => void resolvePendingConfirmation(m.id, pc, false)}
+                                className="h-7 text-[11px]"
+                              >
+                                Hủy
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                 </div>
                 {m.role === "assistant" && (
-                  <div className="flex items-center gap-2 mt-1 px-1 text-[10px] text-slate-500">
-                    <span>ARIA • Đồng bộ cảm biến trực tiếp</span>
+                  <div className="flex items-center justify-between gap-2 mt-1 px-1 text-[10px] text-muted-foreground">
+                    <span>
+                      {m.engine === "ARIA_LIVE_LLM"
+                        ? `Live AI${m.model ? ` (${m.model})` : ""}`
+                        : m.engine === "ARIA_OFFLINE_ENGINE"
+                        ? "Local Telemetry AI (Fallback)"
+                        : "ARIA • Đồng bộ cảm biến"}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
                         void navigator.clipboard.writeText(m.content);
                         toast("Đã sao chép phản hồi từ ARIA!", "success");
                       }}
-                      className="inline-flex items-center gap-1 hover:text-cyan-400 cursor-pointer"
+                      className="inline-flex items-center gap-1 hover:text-primary cursor-pointer"
                     >
                       <Copy className="h-2.5 w-2.5" /> Sao chép
                     </button>
@@ -447,7 +633,7 @@ export function CopilotWidget({
               </div>
             ))}
             {loading && (
-              <div className="flex items-center gap-2 text-xs text-cyan-400">
+              <div className="flex items-center gap-2 text-xs text-primary">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ARIA đang đọc thông số cảm biến &amp; phân tích...
               </div>
@@ -455,14 +641,14 @@ export function CopilotWidget({
           </div>
 
           {/* Quick Prompt Chips */}
-          <div className="px-3 py-2 border-t border-slate-800/80 flex gap-1.5 overflow-x-auto bg-slate-900/40">
+          <div className="px-3 py-2 border-t flex gap-1.5 overflow-x-auto bg-muted/40">
             {QUICK_PROMPTS.map((q) => (
               <button
                 key={q}
                 type="button"
                 disabled={loading}
                 onClick={() => void sendMessage(q)}
-                className="shrink-0 px-2.5 py-1 rounded-full border border-slate-700 bg-slate-900 hover:border-cyan-500/60 hover:text-cyan-300 text-[11px] text-slate-300 cursor-pointer transition"
+                className="shrink-0 px-2.5 py-1 rounded-full border bg-background hover:border-primary hover:text-primary text-[11px] cursor-pointer transition"
               >
                 {q}
               </button>
@@ -475,15 +661,21 @@ export function CopilotWidget({
               e.preventDefault();
               void sendMessage(input);
             }}
-            className="p-3 border-t border-slate-800 flex items-center gap-2 bg-slate-950"
+            className="p-3 border-t flex items-center gap-2 bg-card"
           >
             <Input
+              aria-label="Nhập câu hỏi cho trợ lý ARIA"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Hỏi ARIA về nhiệt độ, điện năng, sự cố..."
               className="h-9 text-xs"
             />
-            <Button type="submit" size="sm" disabled={loading || !input.trim()}>
+            <Button
+              type="submit"
+              size="sm"
+              aria-label="Gửi tin nhắn cho ARIA"
+              disabled={loading || !input.trim()}
+            >
               <Send className="h-3.5 w-3.5" />
             </Button>
           </form>

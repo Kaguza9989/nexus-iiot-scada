@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import {
   Power,
-  OctagonAlert,
   Flame,
   Wind,
   Activity,
@@ -36,6 +35,7 @@ import { DigitalTwinPid } from "@/components/scada/digital-twin-pid";
 import { FactoryFloorMap } from "@/components/scada/factory-floor-map";
 import { DeviceControlDrawer } from "@/components/scada/device-control-drawer";
 import { WhatIfSandbox } from "@/components/scada/what-if-sandbox";
+import { DataSourceBanner } from "@/components/scada/data-source-banner";
 import { useTelemetryStream } from "@/components/scada/telemetry-stream-context";
 import {
   ConfirmActionModal,
@@ -65,8 +65,6 @@ export function ScadaWorkspaceClient({
     streamSnapshot ?? initialSnapshot
   );
 
-  const [eStopModalOpen, setEStopModalOpen] = React.useState(false);
-  const [eStopConfirmInput, setEStopConfirmInput] = React.useState("");
   const [busyAction, setBusyAction] = React.useState(false);
   const [creatingCmms, setCreatingCmms] = React.useState(false);
   const [lotoModalDevice, setLotoModalDevice] = React.useState<DeviceSnapshotItem | null>(null);
@@ -531,39 +529,6 @@ export function ScadaWorkspaceClient({
     }
   }
 
-  async function handleEStop(action: "TRIGGER" | "RESET") {
-    setBusyAction(true);
-    try {
-      const res = await fetch("/api/control/estop", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          confirmationCode: action === "TRIGGER" ? eStopConfirmInput : "RESET",
-        }),
-      });
-      const json = (await res.json()) as { error?: string; snapshot?: PlantSnapshot };
-      if (!res.ok) {
-        toast(json.error || "Xác nhận E-STOP không thành công.", "warning");
-        return;
-      }
-      if (json.snapshot) {
-        setSnapshot(json.snapshot);
-        syncSlidersFromSnapshot(json.snapshot);
-      }
-      setEStopModalOpen(false);
-      setEStopConfirmInput("");
-      if (action === "TRIGGER") {
-        IndustrialAudio.playAlarmBeep();
-        toast("ĐÃ KÍCH HOẠT E-STOP TOÀN PHÂN KHU A!", "warning");
-      } else {
-        toast("Đã Reset trạng thái E-STOP. Có thể khởi động lại thiết bị.", "success");
-      }
-    } finally {
-      setBusyAction(false);
-    }
-  }
-
   return (
     <div className="space-y-6">
       {/* Top Status & Live Energy Strip */}
@@ -619,29 +584,16 @@ export function ScadaWorkspaceClient({
               Chạy Mẻ Sản Xuất (MES)
             </Button>
           </Link>
-          {snapshot.eStopActive ? (
-            <Button
-              variant="outline"
-              disabled={!canControl || busyAction}
-              onClick={() => void handleEStop("RESET")}
-              className="border-emerald-500 text-emerald-500 font-bold"
-            >
-              <RotateCcw className="h-4 w-4" />
-              Reset E-STOP
-            </Button>
-          ) : (
-            <Button
-              variant="destructive"
-              disabled={!canControl || busyAction}
-              onClick={() => setEStopModalOpen(true)}
-              className="font-extrabold shadow-lg shadow-rose-600/30"
-            >
-              <OctagonAlert className="h-4 w-4" />
-              DỪNG KHẨN CẤP (E-STOP)
-            </Button>
+          {snapshot.eStopActive && (
+            <Badge variant="destructive" className="px-3 py-1.5 animate-pulse">
+              E-STOP ĐANG KÍCH HOẠT (Dùng nút Reset trên Topbar)
+            </Badge>
           )}
         </div>
       </div>
+
+      {/* Data Source & Simulator Toggle */}
+      <DataSourceBanner snapshot={snapshot} canControl={canControl} />
 
       {/* Live MES Active Batch Bar (if running) */}
       {snapshot.activeBatch && (
@@ -817,33 +769,33 @@ export function ScadaWorkspaceClient({
       {/* V5.0 Wallboard Live KPI Ribbon */}
       {wallboardMode && (
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-          <div className="rounded-2xl border border-emerald-500/30 bg-slate-950/90 p-3.5 glow-emerald">
-            <span className="text-[11px] text-slate-400 font-semibold">Khả dụng Ca (OEE A)</span>
-            <p className="text-2xl font-extrabold font-mono tabular-nums text-emerald-400 mt-0.5">
+          <div className="rounded-2xl border border-emerald-500/40 bg-card text-card-foreground p-3.5 glow-emerald">
+            <span className="text-[11px] text-muted-foreground font-semibold">Khả dụng Ca (OEE A)</span>
+            <p className="text-2xl font-extrabold font-mono tabular-nums text-emerald-500 mt-0.5">
               {snapshot.shiftAvailabilityPct}%
             </p>
           </div>
-          <div className="rounded-2xl border border-cyan-500/30 bg-slate-950/90 p-3.5 glow-cyan">
-            <span className="text-[11px] text-slate-400 font-semibold">Tổng Tải Nhà máy</span>
-            <p className="text-2xl font-extrabold font-mono tabular-nums text-cyan-400 mt-0.5">
+          <div className="rounded-2xl border border-cyan-500/40 bg-card text-card-foreground p-3.5 glow-cyan">
+            <span className="text-[11px] text-muted-foreground font-semibold">Tổng Tải Nhà máy</span>
+            <p className="text-2xl font-extrabold font-mono tabular-nums text-primary mt-0.5">
               {snapshot.energy.totalKw} kW
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-3.5">
-            <span className="text-[11px] text-slate-400 font-semibold">Động cơ MTR-01</span>
-            <p className="text-2xl font-extrabold font-mono tabular-nums text-amber-400 mt-0.5">
+          <div className="rounded-2xl border bg-card text-card-foreground p-3.5">
+            <span className="text-[11px] text-muted-foreground font-semibold">Động cơ MTR-01</span>
+            <p className="text-2xl font-extrabold font-mono tabular-nums text-amber-500 mt-0.5">
               {motorTemp.toFixed(1)}°C • {motor?.metrics.rpm ?? 0} RPM
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-3.5">
-            <span className="text-[11px] text-slate-400 font-semibold">Kho lạnh VSIP-02</span>
-            <p className="text-2xl font-extrabold font-mono tabular-nums text-sky-400 mt-0.5">
+          <div className="rounded-2xl border bg-card text-card-foreground p-3.5">
+            <span className="text-[11px] text-muted-foreground font-semibold">Kho lạnh VSIP-02</span>
+            <p className="text-2xl font-extrabold font-mono tabular-nums text-sky-500 mt-0.5">
               {(snapshot.devices.find((d) => d.deviceCode === "ENV-COLD")?.metrics.temperatureC ?? -18.6).toFixed(1)}°C
             </p>
           </div>
-          <div className={`rounded-2xl border p-3.5 ${snapshot.activeAlarms.length > 0 ? "border-rose-500/50 bg-rose-950/40 glow-rose" : "border-slate-800 bg-slate-950/90"}`}>
-            <span className="text-[11px] text-slate-400 font-semibold">Cảnh báo ISA-18.2</span>
-            <p className={`text-2xl font-extrabold font-mono tabular-nums mt-0.5 ${snapshot.activeAlarms.length > 0 ? "text-rose-400" : "text-emerald-400"}`}>
+          <div className={`rounded-2xl border p-3.5 bg-card text-card-foreground ${snapshot.activeAlarms.length > 0 ? "border-rose-500/50 glow-rose" : ""}`}>
+            <span className="text-[11px] text-muted-foreground font-semibold">Cảnh báo ISA-18.2</span>
+            <p className={`text-2xl font-extrabold font-mono tabular-nums mt-0.5 ${snapshot.activeAlarms.length > 0 ? "text-rose-500" : "text-emerald-500"}`}>
               {snapshot.activeAlarms.length} Mở
             </p>
           </div>
@@ -1545,49 +1497,6 @@ export function ScadaWorkspaceClient({
         </div>
       )}
 
-      {/* 2-Step E-STOP Safety Confirmation Modal */}
-      {eStopModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border-2 border-rose-500 bg-card p-6 shadow-2xl space-y-4">
-            <div className="flex items-center gap-3 text-rose-500">
-              <OctagonAlert className="h-8 w-8 shrink-0" />
-              <div>
-                <h3 className="text-lg font-extrabold">XÁC NHẬN DỪNG KHẨN CẤP 2 BƯỚC</h3>
-                <p className="text-xs text-muted-foreground">
-                  Lệnh E-STOP sẽ ngắt điện toàn bộ Phân khu A và mở Van xả áp 100%.
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold uppercase text-muted-foreground">
-                Nhập chính xác chữ <code className="text-rose-500 font-mono">ESTOP</code> để xác nhận:
-              </label>
-              <Input
-                value={eStopConfirmInput}
-                onChange={(e) => setEStopConfirmInput(e.target.value)}
-                placeholder="ESTOP"
-                className="font-mono uppercase font-bold"
-                autoFocus
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="outline" onClick={() => setEStopModalOpen(false)}>
-                Hủy
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={busyAction || eStopConfirmInput.trim().toUpperCase() !== "ESTOP"}
-                onClick={() => void handleEStop("TRIGGER")}
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                KÍCH HOẠT E-STOP NGAY
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
       <DeviceControlDrawer
         device={
           selectedDeviceCode

@@ -3,11 +3,12 @@
 import * as React from "react";
 import { ThemeProvider as NextThemesProvider, useTheme } from "next-themes";
 import { Moon, Sun, CheckCircle2, AlertTriangle, Info, X } from "lucide-react";
+import { LanguageProvider } from "@/components/i18n-context";
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   return (
     <NextThemesProvider attribute="class" defaultTheme="dark" enableSystem>
-      {children}
+      <LanguageProvider>{children}</LanguageProvider>
     </NextThemesProvider>
   );
 }

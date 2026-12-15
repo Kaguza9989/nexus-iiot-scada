@@ -191,21 +191,30 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
 
         {/* 1. STAINLESS PASTEURIZATION TANK (PMP-01) */}
         <g
-          transform="translate(40, 82)"
-          className="cursor-pointer"
+          transform="translate(30, 82)"
+          role="button"
+          tabIndex={0}
+          aria-label="Mở bảng điều khiển Bồn Thanh Trùng PMP-01"
+          className="cursor-pointer focus:outline-none"
           onMouseMove={(e) => handleHover(pump, e)}
           onClick={() => pump && onSelectDevice?.(pump)}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && pump) {
+              e.preventDefault();
+              onSelectDevice?.(pump);
+            }
+          }}
         >
           {/* Elliptical Top & Bottom Domes */}
-          <ellipse cx="56" cy="14" rx="54" ry="12" fill="url(#inoxShell)" stroke="#475569" strokeWidth="2" />
-          <rect x="2" y="14" width="108" height="172" rx="10" fill="url(#inoxShell)" stroke={pumpRunning ? "#06b6d4" : "#475569"} strokeWidth="2.5" />
+          <ellipse cx="58" cy="14" rx="56" ry="12" fill="url(#inoxShell)" stroke="#475569" strokeWidth="2" />
+          <rect x="2" y="14" width="112" height="172" rx="10" fill="url(#inoxShell)" stroke={pumpRunning ? "#06b6d4" : "#475569"} strokeWidth="2.5" />
 
           {/* Sight-Window Cutaway with Animated Sloshing Liquid */}
-          <rect x="8" y="34" width="96" height="142" rx="10" fill="#09101d" stroke="#334155" strokeWidth="1.5" />
+          <rect x="10" y="38" width="96" height="138" rx="10" fill="#09101d" stroke="#334155" strokeWidth="1.5" />
           <g clipPath="url(#tankSightClip)">
             <g className={pumpRunning ? "animate-liquid-wave" : ""}>
               <path
-                d={`M -12 ${176 - (tankLevel / 100) * 136} Q 24 ${170 - (tankLevel / 100) * 136} 56 ${176 - (tankLevel / 100) * 136} T 124 ${176 - (tankLevel / 100) * 136} L 124 190 L -12 190 Z`}
+                d={`M -12 ${176 - (tankLevel / 100) * 134} Q 24 ${170 - (tankLevel / 100) * 134} 56 ${176 - (tankLevel / 100) * 134} T 124 ${176 - (tankLevel / 100) * 134} L 124 190 L -12 190 Z`}
                 fill="url(#tankLiquid)"
                 style={{ transition: "all 0.6s ease" }}
               />
@@ -213,35 +222,38 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
           </g>
 
           {/* Scale ticks */}
-          <line x1="12" y1="68" x2="20" y2="68" stroke="#64748b" strokeWidth="1.2" />
-          <line x1="12" y1="104" x2="24" y2="104" stroke="#94a3b8" strokeWidth="1.5" />
-          <line x1="12" y1="140" x2="20" y2="140" stroke="#64748b" strokeWidth="1.2" />
+          <line x1="14" y1="72" x2="22" y2="72" stroke="#64748b" strokeWidth="1.2" />
+          <line x1="14" y1="106" x2="26" y2="106" stroke="#94a3b8" strokeWidth="1.5" />
+          <line x1="14" y1="140" x2="22" y2="140" stroke="#64748b" strokeWidth="1.2" />
 
-          <text x="56" y="25" textAnchor="middle" fill="#e2e8f0" fontSize="10" fontWeight="800">
+          {/* Tank Title - Unobstructed */}
+          <text x="58" y="29" textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="800">
             BỒN THANH TRÙNG
           </text>
-          <text x="56" y="106" textAnchor="middle" fill="#ffffff" fontSize="20" fontWeight="900">
+          <text x="58" y="108" textAnchor="middle" fill="#ffffff" fontSize="22" fontWeight="900">
             {tankLevel.toFixed(0)}%
           </text>
-          <text x="56" y="126" textAnchor="middle" fill="#bae6fd" fontSize="11" fontWeight="700">
+          <text x="58" y="130" textAnchor="middle" fill="#bae6fd" fontSize="12" fontWeight="700">
             {pressure.toFixed(2)} Bar
           </text>
 
-          {/* Pressure Dial */}
-          <g transform="translate(96, 12)">
-            <circle cx="0" cy="0" r="13" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
+          {/* Pressure Dial shifted cleanly outside top-right shoulder so it never overlaps text */}
+          <line x1="112" y1="22" x2="122" y2="22" stroke="#38bdf8" strokeWidth="2.5" />
+          <g transform="translate(136, 22)">
+            <circle cx="0" cy="0" r="15" fill="#0f172a" stroke="#38bdf8" strokeWidth="2" />
             <line
               x1="0"
               y1="0"
-              x2={Math.cos(((Math.min(8, pressure) / 8) * 240 - 210) * (Math.PI / 180)) * 9}
-              y2={Math.sin(((Math.min(8, pressure) / 8) * 240 - 210) * (Math.PI / 180)) * 9}
+              x2={Math.cos(((Math.min(8, pressure) / 8) * 240 - 210) * (Math.PI / 180)) * 10}
+              y2={Math.sin(((Math.min(8, pressure) / 8) * 240 - 210) * (Math.PI / 180)) * 10}
               stroke="#22d3ee"
-              strokeWidth="2"
+              strokeWidth="2.2"
               strokeLinecap="round"
             />
+            <circle cx="0" cy="0" r="2.2" fill="#e2e8f0" />
           </g>
 
-          <text x="56" y="203" textAnchor="middle" fill="#94a3b8" fontSize="10" fontWeight="700">
+          <text x="58" y="205" textAnchor="middle" fill="#cbd5e1" fontSize="11" fontWeight="700">
             PMP-01 • {flowRate.toFixed(0)} L/phút
           </text>
           {pump?.lotoLocked && (
@@ -280,9 +292,18 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
         {/* 3. FINNED VFD MOTOR (MTR-01) */}
         <g
           transform="translate(348, 82)"
-          className="cursor-pointer"
+          role="button"
+          tabIndex={0}
+          aria-label="Mở bảng điều khiển Động cơ Biến tần MTR-01"
+          className="cursor-pointer focus:outline-none"
           onMouseMove={(e) => handleHover(motor, e)}
           onClick={() => motor && onSelectDevice?.(motor)}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && motor) {
+              e.preventDefault();
+              onSelectDevice?.(motor);
+            }
+          }}
         >
           {/* Cooling Fins */}
           {[14, 24, 34, 94, 104, 114].map((x) => (
@@ -342,9 +363,18 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
         {/* 4. LINEAR CONTROL VALVE (VLV-01) */}
         <g
           transform="translate(526, 196)"
-          className="cursor-pointer"
+          role="button"
+          tabIndex={0}
+          aria-label="Mở bảng điều khiển Van VLV-01"
+          className="cursor-pointer focus:outline-none"
           onMouseMove={(e) => handleHover(valve, e)}
           onClick={() => valve && onSelectDevice?.(valve)}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && valve) {
+              e.preventDefault();
+              onSelectDevice?.(valve);
+            }
+          }}
         >
           {/* Actuator Stem & Diaphragm Dome */}
           <rect x="27" y="-14" width="34" height="14" rx="7" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
@@ -374,9 +404,18 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
         {/* 5. EXHAUST FAN & COOLING LOUVER (FAN-01) */}
         <g
           transform="translate(348, 252)"
-          className="cursor-pointer"
+          role="button"
+          tabIndex={0}
+          aria-label="Mở bảng điều khiển Quạt FAN-01"
+          className="cursor-pointer focus:outline-none"
           onMouseMove={(e) => handleHover(fan, e)}
           onClick={() => fan && onSelectDevice?.(fan)}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && fan) {
+              e.preventDefault();
+              onSelectDevice?.(fan);
+            }
+          }}
         >
           <rect x="0" y="0" width="128" height="84" rx="14" fill="#0f172a" stroke={fanRunning ? "#10b981" : "#475569"} strokeWidth="2.5" />
           <g transform="translate(32, 42)">
@@ -426,15 +465,24 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
         {/* ZONE B TELEMETRY PODS */}
         <g
           transform="translate(686, 54)"
-          className="cursor-pointer"
+          role="button"
+          tabIndex={0}
+          aria-label="Xem thông số Cảm biến Bụi mịn ENV-PM25"
+          className="cursor-pointer focus:outline-none"
           onMouseMove={(e) => handleHover(pm25, e)}
           onClick={() => pm25 && onSelectDevice?.(pm25)}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && pm25) {
+              e.preventDefault();
+              onSelectDevice?.(pm25);
+            }
+          }}
         >
           <rect x="0" y="0" width="264" height="62" rx="12" fill="#0f172a" stroke="#1e293b" strokeWidth="2" />
-          <text x="14" y="23" fill="#94a3b8" fontSize="10" fontWeight="700">
-            ENV-PM25 • Bụi mịn (QCVN 05 / OSHA ≤ 50)
+          <text x="14" y="23" fill="#cbd5e1" fontSize="11" fontWeight="700">
+            ENV-PM25 • Bụi mịn (QCVN 05 ≤ 50)
           </text>
-          <text x="14" y="47" fill="#38bdf8" fontSize="17" fontWeight="800">
+          <text x="14" y="48" fill="#38bdf8" fontSize="17" fontWeight="800">
             {(pm25?.metrics.pm25UgM3 ?? 0).toFixed(1)} µg/m³
           </text>
           {pm25?.isHardwareLive && (
@@ -449,12 +497,21 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
 
         <g
           transform="translate(686, 130)"
-          className="cursor-pointer"
+          role="button"
+          tabIndex={0}
+          aria-label="Xem thông số Cảm biến Khí độc ENV-GAS"
+          className="cursor-pointer focus:outline-none"
           onMouseMove={(e) => handleHover(gas, e)}
           onClick={() => gas && onSelectDevice?.(gas)}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && gas) {
+              e.preventDefault();
+              onSelectDevice?.(gas);
+            }
+          }}
         >
           <rect x="0" y="0" width="264" height="68" rx="12" fill="#0f172a" stroke={gasDanger ? "#ef4444" : "#1e293b"} strokeWidth="2.5" />
-          <text x="14" y="23" fill={gasDanger ? "#fca5a5" : "#94a3b8"} fontSize="10" fontWeight="700">
+          <text x="14" y="23" fill={gasDanger ? "#fca5a5" : "#cbd5e1"} fontSize="11" fontWeight="700">
             ENV-GAS • Khí độc CO / NH3
           </text>
           <text x="14" y="49" fill={gasDanger ? "#f87171" : "#34d399"} fontSize="15" fontWeight="800">
@@ -464,13 +521,22 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
 
         <g
           transform="translate(686, 212)"
-          className="cursor-pointer"
+          role="button"
+          tabIndex={0}
+          aria-label="Xem thông số Trạm Nước thải ENV-WW"
+          className="cursor-pointer focus:outline-none"
           onMouseMove={(e) => handleHover(ww, e)}
           onClick={() => ww && onSelectDevice?.(ww)}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && ww) {
+              e.preventDefault();
+              onSelectDevice?.(ww);
+            }
+          }}
         >
           <rect x="0" y="0" width="264" height="64" rx="12" fill="#0f172a" stroke="#1e293b" strokeWidth="2" />
-          <text x="14" y="23" fill="#94a3b8" fontSize="10" fontWeight="700">
-            ENV-WW • Nước thải (QCVN 40:2011 Cột A)
+          <text x="14" y="23" fill="#cbd5e1" fontSize="11" fontWeight="700">
+            ENV-WW • Nước thải (QCVN 40 Cột A)
           </text>
           <text x="14" y="49" fill="#22d3ee" fontSize="16" fontWeight="800">
             pH: {(ww?.metrics.phLevel ?? 7.1).toFixed(2)} • {(ww?.metrics.wastewaterFlowLpm ?? 50).toFixed(0)} L/p
@@ -479,12 +545,21 @@ export const DigitalTwinPid = React.memo(function DigitalTwinPid({
 
         <g
           transform="translate(686, 288)"
-          className="cursor-pointer"
+          role="button"
+          tabIndex={0}
+          aria-label="Xem thông số Kho lạnh ENV-COLD"
+          className="cursor-pointer focus:outline-none"
           onMouseMove={(e) => handleHover(cold, e)}
           onClick={() => cold && onSelectDevice?.(cold)}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && cold) {
+              e.preventDefault();
+              onSelectDevice?.(cold);
+            }
+          }}
         >
           <rect x="0" y="0" width="264" height="58" rx="12" fill="#0f172a" stroke="#1e293b" strokeWidth="2" />
-          <text x="14" y="22" fill="#94a3b8" fontSize="10" fontWeight="700">
+          <text x="14" y="22" fill="#cbd5e1" fontSize="11" fontWeight="700">
             ENV-COLD • Kho lạnh Bảo quản (-18°C)
           </text>
           <text x="14" y="44" fill="#60a5fa" fontSize="15" fontWeight="800">

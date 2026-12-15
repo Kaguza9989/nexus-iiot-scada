@@ -162,11 +162,63 @@ export function BlockchainWorkspaceClient({
           </p>
         </div>
 
-        <Button onClick={() => void handleMintEnvBlock()} disabled={!canMint || busy}>
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-          Ghi nhận Khối Quan trắc QCVN
-        </Button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {chain.blocks.find((b) => b.blockType === "HACCP_BATCH") && (
+            <Link
+              href={`/trace/${chain.blocks.find((b) => b.blockType === "HACCP_BATCH")!.refId}`}
+              target="_blank"
+            >
+              <Button variant="outline">
+                <QrCode className="h-4 w-4 text-primary" />
+                Mở Trang QR Công khai
+                <ExternalLink className="h-3.5 w-3.5" />
+              </Button>
+            </Link>
+          )}
+          <Button onClick={() => void handleMintEnvBlock()} disabled={!canMint || busy}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+            Ghi nhận Khối Quan trắc QCVN
+          </Button>
+        </div>
       </div>
+
+      {/* Problem Statement & 6-Step Interactive Blockchain Demo Flow */}
+      <Card className="border-primary/30 bg-primary/5">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-sm font-extrabold text-primary">
+            Bài toán &amp; Luồng trình diễn Blockchain (Chống sửa trộm dữ liệu &amp; Truy xuất QR)
+          </CardTitle>
+          <CardDescription>
+            Đảm bảo nhật ký môi trường QCVN &amp; hồ sơ lô sản xuất không thể bị sửa ngầm trong Database. Trình diễn 6 bước trực tiếp ngay bên dưới:
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
+            {[
+              { step: "1. Ghi dữ liệu", desc: "Bấm Ghi nhận QCVN", active: true },
+              { step: "2. Tạo Hash", desc: "Merkle + SHA-256", active: chain.totalBlocks > 0 },
+              { step: "3. Sửa trộm DB", desc: "Bấm Giả lập sửa trộm", active: !chain.valid },
+              { step: "4. Phát hiện", desc: chain.valid ? "Chờ kiểm thử" : "Bắt được sai lệch!", alert: !chain.valid },
+              { step: "5. Khôi phục", desc: "Bấm Khôi phục Block", active: chain.valid && chain.totalBlocks > 0 },
+              { step: "6. Tra cứu QR", desc: "/trace/[batchId] công khai", active: true },
+            ].map((s) => (
+              <div
+                key={s.step}
+                className={`rounded-xl border p-2.5 ${
+                  s.alert
+                    ? "border-rose-500 bg-rose-500/15 text-rose-500 font-bold"
+                    : s.active
+                    ? "border-emerald-500/40 bg-card"
+                    : "bg-card/60 text-muted-foreground"
+                }`}
+              >
+                <p className="font-bold">{s.step}</p>
+                <p className="text-[10px] text-muted-foreground mt-0.5">{s.desc}</p>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Integrity Banner */}
       <div
@@ -290,28 +342,28 @@ export function BlockchainWorkspaceClient({
                   <strong className="text-foreground">Validator Sig:</strong> {b.validatorSignature}
                 </p>
               </div>
-              <div className="rounded-xl border bg-slate-950/80 p-3 space-y-2.5">
-                <div className="flex justify-between text-[11px] text-slate-400 border-b border-slate-800 pb-1.5">
+              <div className="rounded-xl border bg-muted/40 p-3 space-y-2.5">
+                <div className="flex justify-between text-[11px] text-muted-foreground border-b pb-1.5">
                   <span suppressHydrationWarning>Xác thực lúc: {new Date(b.minedAtIso).toLocaleString("vi-VN")}</span>
                   {b.carbonKgPerBatch > 0 && (
-                    <span className="text-emerald-400 font-bold">Phát thải: {b.carbonKgPerBatch} kg CO₂</span>
+                    <span className="text-emerald-500 font-bold">Phát thải: {b.carbonKgPerBatch} kg CO₂</span>
                   )}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] font-sans">
                   {formatBlockPayloadRows(b.payloadJson).map((item, idx) => (
-                    <div key={idx} className="flex flex-col border-b border-slate-900 pb-1">
-                      <span className="text-slate-400 text-[10px]">{item.label}</span>
-                      <span className={`font-semibold break-words ${item.alert ? "text-rose-400" : "text-slate-100"}`}>
+                    <div key={idx} className="flex flex-col border-b pb-1">
+                      <span className="text-muted-foreground text-[10px]">{item.label}</span>
+                      <span className={`font-semibold break-words ${item.alert ? "text-rose-500" : "text-foreground"}`}>
                         {item.value}
                       </span>
                     </div>
                   ))}
                 </div>
-                <details className="text-[10px] text-slate-500">
-                  <summary className="cursor-pointer hover:text-cyan-400 select-none">
+                <details className="text-[10px] text-muted-foreground">
+                  <summary className="cursor-pointer hover:text-primary select-none">
                     Xem dữ liệu JSON gốc
                   </summary>
-                  <pre className="mt-1.5 text-[10px] font-mono text-slate-300 overflow-x-auto whitespace-pre-wrap break-all bg-slate-900/70 rounded p-2">
+                  <pre className="mt-1.5 text-[10px] font-mono text-foreground overflow-x-auto whitespace-pre-wrap break-all bg-background border rounded p-2">
                     {b.payloadJson}
                   </pre>
                 </details>

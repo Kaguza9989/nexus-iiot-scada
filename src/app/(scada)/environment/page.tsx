@@ -20,6 +20,7 @@ export default async function EnvironmentPage() {
     <EnvironmentWorkspaceClient
       initialHistory={initialHistory}
       initialSnapshot={initialSnapshot}
+      canControl={session.role === "PLANT_DIRECTOR" || session.role === "CONTROL_ENGINEER"}
     />
   );
 }

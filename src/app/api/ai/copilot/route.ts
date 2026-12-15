@@ -26,6 +26,7 @@ export async function POST(req: NextRequest) {
       message: parsed.data.message,
       apiKey: parsed.data.apiKey,
       previousInteractionId: parsed.data.previousInteractionId,
+      confirmedAction: parsed.data.confirmedAction,
       history: parsed.data.history,
       actor: session,
       ipAddress: ip,

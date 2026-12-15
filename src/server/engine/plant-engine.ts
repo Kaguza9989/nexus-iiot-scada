@@ -153,6 +153,7 @@ export interface UnsTagNode {
 
 export interface PlantSnapshot {
   timestamp: string;
+  simulatorEnabled: boolean;
   eStopActive: boolean;
   activeFaults: string[];
   lastInterlockLatencyMs: number | null;
@@ -193,6 +194,7 @@ class HybridPlantEngine {
   private activeAlarms: ActiveAlarmSummary[] = [];
 
   private tickCount = 0;
+  private simulatorEnabled = true;
   private eStopActive = false;
   private activeFaults = new Set<string>();
   private hardwareOverrideUntil = new Map<string, number>();
@@ -479,6 +481,7 @@ class HybridPlantEngine {
   getSnapshot(): PlantSnapshot {
     return {
       timestamp: new Date().toISOString(),
+      simulatorEnabled: this.simulatorEnabled,
       eStopActive: this.eStopActive,
       activeFaults: Array.from(this.activeFaults),
       lastInterlockLatencyMs: this.lastInterlockLatencyMs,
@@ -695,7 +698,14 @@ class HybridPlantEngine {
         continue;
       }
       dev.isHardwareLive = false;
-      dev.lastHeartbeatAt = nowIso;
+      if (this.simulatorEnabled) {
+        dev.lastHeartbeatAt = nowIso;
+      }
+    }
+
+    if (!this.simulatorEnabled) {
+      this.broadcast();
+      return;
     }
 
     // Advance MES Batch Sequencer if active
@@ -1952,6 +1962,30 @@ class HybridPlantEngine {
       controlState: memDev?.controlState || safeJsonParse(dbDev.controlStateJson, {}),
       interlock,
     };
+  }
+
+  async setSimulatorEnabled(
+    enabled: boolean,
+    actor: SessionPayload,
+    ipAddress: string
+  ) {
+    await this.ensureInitialized();
+    this.simulatorEnabled = enabled;
+
+    await appendSignedAuditLog({
+      actorId: actor.userId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: enabled ? "SIMULATOR_ENABLED" : "SIMULATOR_PAUSED",
+      targetDeviceCode: "HYBRID_PLANT_ENGINE",
+      newStateJson: JSON.stringify({ simulatorEnabled: enabled }),
+      source: "OPERATOR_HMI",
+      ipAddress,
+      severity: "INFO",
+    });
+
+    this.broadcast();
+    return this.getSnapshot();
   }
 
   async updatePidConfig(
